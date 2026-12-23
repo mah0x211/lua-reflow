@@ -173,6 +173,34 @@ function testcase.cutting_a_kept_chunk_does_not_allocate_lua_memory()
     assert.equal(grown, 0)
 end
 
+function testcase.releasing_large_allocations_does_not_allocate_lua_memory()
+    -- A release that allocates could raise an error out of a cleanup.
+    local ok, grown = newstate.new():dostring([[
+        if jit then
+            jit.off()
+        end
+        local a = require('reflow.arena').new()
+        local grown = 0
+        collectgarbage('collect')
+        collectgarbage('stop')
+        for _ = 1, 3 do
+            local mem = {}
+            for i = 1, 20 do
+                mem[i] = assert(a:large_alloc(16))
+            end
+            local before = collectgarbage('count')
+            for i = 1, 10 do
+                a:large_free(mem[i])
+            end
+            a:reset()
+            grown = grown + collectgarbage('count') - before
+        end
+        return grown
+    ]])
+    assert.is_true(ok, grown)
+    assert.equal(grown, 0)
+end
+
 function testcase.arena_and_its_chunks_are_collected_when_unreachable()
     local ok, held, released = newstate.new():dostring([[
         local memlimit = require('memlimit')
