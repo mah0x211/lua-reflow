@@ -52,7 +52,6 @@
 typedef struct reflow_html_lexbor_ctx_t {
     lua_State *L;
     pool_t *pool;
-    int pool_ref;
     lxb_html_tokenizer_t *tokenizer;
     const char *html;
     size_t html_len;
@@ -116,28 +115,12 @@ static lxb_status_t setup_allocator(void)
     return status;
 }
 
-static int begin_session(reflow_html_lexbor_ctx_t *ctx)
-{
-    ctx->pool = pool_new(ctx->L, 0);
-    if (ctx->pool == NULL) {
-        ctx->status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
-        return 0;
-    }
-
-    ctx->pool_ref = luaL_ref(ctx->L, LUA_REGISTRYINDEX);
-    active_pool   = ctx->pool;
-    return 1;
-}
-
 static int tokenize_operation(lua_State *L)
 {
     reflow_html_lexbor_ctx_t *ctx =
         (reflow_html_lexbor_ctx_t *)lua_touserdata(L, lua_upvalueindex(1));
 
-    if (!begin_session(ctx)) {
-        return 0;
-    }
-
+    active_pool    = ctx->pool;
     ctx->tokenizer = lxb_html_tokenizer_create();
     if (ctx->tokenizer == NULL) {
         ctx->status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
@@ -171,16 +154,16 @@ static void cleanup_operation(lua_State *L, void *data)
 {
     reflow_html_lexbor_ctx_t *ctx = (reflow_html_lexbor_ctx_t *)data;
 
+    (void)L;
     if (ctx->tokenizer != NULL) {
         ctx->tokenizer = lxb_html_tokenizer_destroy(ctx->tokenizer);
     }
     if (active_pool == ctx->pool) {
         active_pool = NULL;
     }
-    pool_delete(L, ctx->pool);
-    luaL_unref(L, LUA_REGISTRYINDEX, ctx->pool_ref);
-    ctx->pool     = NULL;
-    ctx->pool_ref = LUA_NOREF;
+    /* Drop what the tokenizer left, also when the callback raised an error
+     * before the tokenizer was destroyed. */
+    pool_reset(ctx->pool);
 }
 
 static int run_operation(lua_State *L, reflow_html_lexbor_ctx_t *ctx)
@@ -198,12 +181,13 @@ static int run_operation(lua_State *L, reflow_html_lexbor_ctx_t *ctx)
 }
 
 static reflow_html_lexbor_ctx_t
-make_tokenize_context(lua_State *L, const char *html, size_t html_len,
-                      reflow_html_lexbor_token_f token_done, void *token_ctx)
+make_tokenize_context(lua_State *L, pool_t *pool, const char *html,
+                      size_t html_len, reflow_html_lexbor_token_f token_done,
+                      void *token_ctx)
 {
     reflow_html_lexbor_ctx_t ctx = {
         .L          = L,
-        .pool_ref   = LUA_NOREF,
+        .pool       = pool,
         .html       = html,
         .html_len   = html_len,
         .token_done = token_done,
@@ -225,14 +209,15 @@ static int run_tokenize_context(lua_State *L, reflow_html_lexbor_ctx_t *ctx,
     return status;
 }
 
-int reflow_html_lexbor_tokenize(lua_State *L, const char *html, size_t html_len,
+int reflow_html_lexbor_tokenize(lua_State *L, pool_t *pool, const char *html,
+                                size_t html_len,
                                 reflow_html_lexbor_token_f token_done,
                                 void *token_ctx, lxb_status_t *lexbor_status)
 {
     reflow_html_lexbor_ctx_t ctx = {0};
 
-    if (L == NULL || token_done == NULL || lexbor_status == NULL ||
-        (html == NULL && html_len != 0)) {
+    if (L == NULL || pool == NULL || token_done == NULL ||
+        lexbor_status == NULL || (html == NULL && html_len != 0)) {
         errno = EINVAL;
         if (lexbor_status != NULL) {
             *lexbor_status = LXB_STATUS_ERROR_WRONG_ARGS;
@@ -240,7 +225,7 @@ int reflow_html_lexbor_tokenize(lua_State *L, const char *html, size_t html_len,
         return LUA_OK;
     }
 
-    ctx = make_tokenize_context(L, html == NULL ? "" : html, html_len,
+    ctx = make_tokenize_context(L, pool, html == NULL ? "" : html, html_len,
                                 token_done, token_ctx);
     return run_tokenize_context(L, &ctx, lexbor_status);
 }
@@ -524,14 +509,14 @@ static lxb_html_token_t *html_token_done(lxb_html_tokenizer_t *tokenizer,
                              tag_name_len);
 }
 
-int reflow_html_parse(lua_State *L, const char *html, size_t html_len,
-                      const reflow_html_handler_t *handler)
+int reflow_html_parse(lua_State *L, pool_t *pool, const char *html,
+                      size_t html_len, const reflow_html_handler_t *handler)
 {
     reflow_html_parse_ctx_t ctx = {0};
     lxb_status_t lexbor_status  = LXB_STATUS_OK;
     int status                  = LUA_OK;
 
-    if (L == NULL || !html_handler_is_valid(handler) ||
+    if (L == NULL || pool == NULL || !html_handler_is_valid(handler) ||
         (html == NULL && html_len != 0)) {
         errno = EINVAL;
         if (L != NULL) {
@@ -545,7 +530,7 @@ int reflow_html_parse(lua_State *L, const char *html, size_t html_len,
         .html_len = html_len,
         .handler  = handler,
     };
-    status = reflow_html_lexbor_tokenize(L, ctx.html, ctx.html_len,
+    status = reflow_html_lexbor_tokenize(L, pool, ctx.html, ctx.html_len,
                                          html_token_done, &ctx, &lexbor_status);
     if (status != LUA_OK) {
         return status;
@@ -555,4 +540,9 @@ int reflow_html_parse(lua_State *L, const char *html, size_t html_len,
         return LUA_ERRRUN;
     }
     return LUA_OK;
+}
+
+int reflow_html_is_parsing(const pool_t *pool)
+{
+    return pool != NULL && active_pool == pool;
 }

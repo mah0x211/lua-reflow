@@ -1,7 +1,10 @@
 require('luacov')
 local testcase = require('testcase')
 local assert = require('assert')
-local compile = require('reflow.compile')
+local compiler = require('reflow.compile')()
+local function compile(...)
+    return compiler:compile(...)
+end
 
 local function compile_table(html)
     local ir, err = compile('page', html, 'x-', {})

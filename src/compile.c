@@ -39,11 +39,26 @@
 #include "snippet.h"
 #include "structure.h"
 
-#define COMPILE_OPERATION "reflow.compile"
+#define COMPILE_OPERATION    "reflow.compile"
+#define COMPILE_METATABLE    "reflow.compile"
+/* The slots of the owner table of a compiler that keep its pools. */
+#define COMPILE_SCRATCH_SLOT 1
+#define COMPILE_LEXBOR_SLOT  2
+
+/* An instance of the compiler.  It keeps the pools that hold the work memory
+ * of its compilations, so that a compilation does not create them, and
+ * empties them with pool_reset after each use.  scratch serves one directive
+ * at a time; lexbor serves the HTML tokenizer, whose memory stays in use
+ * while the directives are parsed. */
+typedef struct {
+    pool_t *scratch;
+    pool_t *lexbor;
+} compiler_t;
 
 typedef struct compile_ctx_t {
     lua_State *L;
     ir_t *ir;
+    pool_t *scratch;
     ir_node_t *current_parent;
     ir_element_t *pending_element;
     const char *prefix;
@@ -255,6 +270,7 @@ static void on_attribute(void *data, const char *name, size_t name_len,
         directive_parse_ctx_t parse_ctx = {
             .L             = ctx->L,
             .ir            = ctx->ir,
+            .scratch       = ctx->scratch,
             .element       = ctx->pending_element,
             .attribute     = name,
             .attribute_len = name_len,
@@ -316,6 +332,7 @@ static void on_start_tag_end(void *data, int is_void_element)
         directive_parse_ctx_t parse_ctx = {
             .L       = ctx->L,
             .ir      = ctx->ir,
+            .scratch = ctx->scratch,
             .element = element,
         };
 
@@ -517,8 +534,30 @@ static int helper_names_are_valid(lua_State *L, int idx)
     return 1;
 }
 
+/* Create the pool kept in slot of the owner table of the compiler at
+ * compiler_idx unless it exists. */
+static int ensure_pool(lua_State *L, int compiler_idx, int slot, pool_t **pool)
+{
+    if (*pool != NULL) {
+        return 0;
+    }
+    reflow_getuservalue(L, compiler_idx);
+    *pool = pool_new(L, 0);
+    if (*pool == NULL) {
+        lua_pop(L, 1);
+        return -1;
+    }
+    lua_rawseti(L, -2, slot);
+    lua_pop(L, 1);
+    return 0;
+}
+
+/* compiler:compile(name, html, prefix, helper_names).  The arguments are
+ * moved down by one, and the compiler to slot 5. */
 static int compile_lua(lua_State *L)
 {
+    compiler_t *compiler =
+        (compiler_t *)luaL_checkudata(L, 1, COMPILE_METATABLE);
     const char *name                 = NULL;
     const char *html                 = NULL;
     const char *prefix               = NULL;
@@ -533,6 +572,10 @@ static int compile_lua(lua_State *L)
     size_t helper_count              = 0;
     compile_ctx_t ctx                = {0};
     reflow_html_handler_t handler    = {0};
+
+    lua_settop(L, 5);
+    lua_pushvalue(L, 1);
+    lua_remove(L, 1);
 
     if (lua_type(L, 1) != LUA_TSTRING) {
         return return_compile_error(L, 0, "name must be a non-empty string",
@@ -558,6 +601,18 @@ static int compile_lua(lua_State *L)
     if (!helper_names_are_valid(L, 4)) {
         return return_compile_error(L, 0, "helper_names keys must be strings",
                                     name, name_len, NULL, 0);
+    }
+    /* A compilation runs no Lua code but finalizers, which could compile
+     * again with the pools in use. */
+    if (reflow_html_is_parsing(compiler->lexbor)) {
+        return return_compile_error(L, 0, "compiler is already compiling", name,
+                                    name_len, NULL, 0);
+    }
+    if (ensure_pool(L, 5, COMPILE_SCRATCH_SLOT, &compiler->scratch) != 0 ||
+        ensure_pool(L, 5, COMPILE_LEXBOR_SLOT, &compiler->lexbor) != 0) {
+        return return_compile_error(
+            L, 0, "out of memory while creating the compiler work memory", name,
+            name_len, NULL, 0);
     }
 
     html   = lua_tolstring(L, 2, &html_len);
@@ -597,6 +652,7 @@ static int compile_lua(lua_State *L)
     ctx = (compile_ctx_t){
         .L              = L,
         .ir             = ir,
+        .scratch        = compiler->scratch,
         .current_parent = &root->node,
         .prefix         = prefix,
         .prefix_len     = prefix_len,
@@ -613,7 +669,11 @@ static int compile_lua(lua_State *L)
         .on_comment       = on_comment,
         .on_document_end  = on_document_end,
     };
-    status = reflow_html_parse(L, ir->html.data, ir->html.len, &handler);
+    status = reflow_html_parse(L, compiler->lexbor, ir->html.data, ir->html.len,
+                               &handler);
+    /* A directive parser empties the scratch pool when it returns, but not
+     * when a Lua error escaped from it. */
+    pool_reset(compiler->scratch);
     release_helper_names(ir, helpers);
     if (status != LUA_OK) {
         if (ctx.structured_failure) {
@@ -633,12 +693,53 @@ static int compile_lua(lua_State *L)
     return 1;
 }
 
+static int compiler_gc_lua(lua_State *L)
+{
+    compiler_t *compiler = (compiler_t *)lua_touserdata(L, 1);
+
+    if (compiler != NULL) {
+        pool_delete(L, compiler->scratch);
+        pool_delete(L, compiler->lexbor);
+        compiler->scratch = compiler->lexbor = NULL;
+    }
+    return 0;
+}
+
+/* require('reflow.compile')(): a compiler whose compilations reuse their
+ * work memory. */
+static int new_lua(lua_State *L)
+{
+    compiler_t *compiler = NULL;
+
+    lua_settop(L, 0);
+    compiler  = (compiler_t *)lua_newuserdata(L, sizeof(*compiler));
+    *compiler = (compiler_t){0};
+    lua_createtable(L, COMPILE_LEXBOR_SLOT, 0);
+    reflow_setuservalue(L, 1);
+    luaL_getmetatable(L, COMPILE_METATABLE);
+    lua_setmetatable(L, 1);
+    return 1;
+}
+
 LUALIB_API int luaopen_reflow_compile(lua_State *L)
 {
+    struct luaL_Reg methods[] = {
+        {"compile", compile_lua},
+        {NULL,      NULL       },
+    };
     reflow_error_require(L, "reflow.error");
     lua_pop(L, 1);
     ir_init_metatable(L);
     ir_lua_init(L);
-    lua_pushcfunction(L, compile_lua);
+    if (luaL_newmetatable(L, COMPILE_METATABLE)) {
+        lua_pushcfunction(L, compiler_gc_lua);
+        lua_setfield(L, -2, "__gc");
+        lua_pushliteral(L, COMPILE_METATABLE);
+        lua_setfield(L, -2, "__metatable");
+        luaL_newlib(L, methods);
+        lua_setfield(L, -2, "__index");
+    }
+    lua_pop(L, 1);
+    lua_pushcfunction(L, new_lua);
     return 1;
 }

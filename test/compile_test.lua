@@ -3,7 +3,10 @@ local testcase = require('testcase')
 local assert = require('assert')
 local errorlib = require('error')
 local reflow_error = require('reflow.error')
-local compile = require('reflow.compile')
+local compiler = require('reflow.compile')()
+local function compile(...)
+    return compiler:compile(...)
+end
 local newstate = require('newstate')
 
 local function assert_compile_error(err, template_name)
@@ -29,8 +32,19 @@ local function run(source)
     return state:dostring(source)
 end
 
-function testcase.module_returns_the_compile_function()
-    assert.equal(type(compile), 'function')
+function testcase.module_returns_a_function_that_creates_compilers()
+    local new = require('reflow.compile')
+    assert.equal(type(new), 'function')
+
+    local first, second = new(), new()
+    assert.equal(type(first), 'userdata')
+    assert.equal(getmetatable(first), 'reflow.compile')
+    assert.not_equal(tostring(first), tostring(second))
+    assert.equal(type(first.compile), 'function')
+
+    local ok, err = pcall(first.compile, io.stdout, 'page', '', 'x-', {})
+    assert.is_false(ok)
+    assert.match(err, 'reflow.compile')
 end
 
 function testcase.success_returns_one_new_ir_userdata_each_time()
@@ -253,12 +267,166 @@ function testcase.callback_failure_cleans_the_lexbor_session_for_the_next_call()
     compile_ok('recovered', '<div>ok</div>')
 end
 
+function testcase.compiler_compiles_again_after_each_kind_of_failure()
+    local instance = require('reflow.compile')()
+    local source = '<div x-data="a: [1, 2]" x-with="b = $.a">' ..
+                       '<p x-if="$.a" x-text="$.b">x</p></div>'
+    local expected = assert(instance:compile('page', source, 'x-', {}))
+    local invalid = {
+        '<p x-data="a: ["></p>',
+        '<p x-text="$.a +"></p>',
+        '<p x-text="missing($.a)"></p>',
+        '<p x-with="a = 1, a = 2"></p>',
+        '<p x-unknown="1"></p>',
+        '<p x-else>x</p>',
+    }
+
+    for _, html in ipairs(invalid) do
+        local result, err = instance:compile('broken', html, 'x-', {})
+        assert.is_nil(result)
+        assert_compile_error(err, 'broken')
+
+        local again = assert(instance:compile('page', source, 'x-', {}))
+        assert.equal(again:to_table(), expected:to_table())
+    end
+end
+
+function testcase.ir_outlives_its_compiler_and_later_compiles()
+    local instance = require('reflow.compile')()
+    local source = '<p x-data="a: \'one\'" x-text="$.a">x</p>'
+    local first = assert(instance:compile('first', source, 'x-', {}))
+    local expected = first:to_table()
+
+    for i = 1, 20 do
+        assert(instance:compile('other', '<b x-data="z: [' .. i ..
+                                    ']" x-text="$.z">y</b>', 'x-', {}))
+    end
+    instance = nil -- luacheck: ignore
+    collectgarbage('collect')
+    collectgarbage('collect')
+    assert.equal(first:to_table(), expected)
+end
+
+function testcase.compile_from_a_finalizer_is_refused_while_compiling()
+    local ok, refused, intact = run([[
+        local instance = require('reflow.compile')()
+        local errorlib = require('error')
+        local errors = require('reflow.error')
+        local html = string.rep('<p x-text="$.a">x</p>', 2000)
+        local refused, running = 0, false
+        local garbage
+
+        -- Every finalizer leaves garbage for the next collection, so that
+        -- finalizers keep running until the compile ends.
+        local function finalize()
+            if not running then
+                return
+            end
+            garbage()
+            local ir, err = instance:compile('inner', '<b x-text="$.b">y</b>',
+                                             'x-', {})
+            if ir then
+                return
+            elseif errorlib.typeof(err) == errors.ECOMPILE and
+                tostring(err):find('compiler is already compiling', 1, true) then
+                refused = refused + 1
+            else
+                error(err)
+            end
+        end
+        function garbage()
+            if newproxy then
+                getmetatable(newproxy(true)).__gc = finalize
+            else
+                setmetatable({}, {__gc = finalize})
+            end
+        end
+
+        -- Create the garbage with the collector stopped, and let every
+        -- allocation of the compile advance the collector.
+        collectgarbage('setpause', 0)
+        collectgarbage('setstepmul', 10000)
+        local intact = true
+        for _ = 1, 20 do
+            collectgarbage('stop')
+            for _ = 1, 50 do
+                garbage()
+            end
+            running = true
+            collectgarbage('restart')
+            local ir = instance:compile('outer', html, 'x-', {})
+            running = false
+            intact = intact and ir ~= nil
+        end
+        return refused, intact
+    ]])
+    assert.is_true(ok, refused)
+    assert.greater(refused, 0)
+    assert.is_true(intact)
+end
+
+function testcase.compiler_is_usable_after_running_out_of_memory_anywhere()
+    local source = [[
+        local renew = ...
+        local memlimit = require('memlimit')
+        local new = require('reflow.compile')
+        local instance = new()
+        local names, limit = {}, 0
+        local html = '<div x-data="a: [1, 2, 3]"><p x-if="$.a" x-text="$.a">' ..
+                         'x</p></div>' ..
+                         string.rep('<p x-text="$.b">y</p>', 40)
+        local failures = 0
+
+        local function limited()
+            memlimit.maxsize(limit)
+            return instance:compile('page', html, 'x-', names)
+        end
+
+        -- The first limits fail while the pools are created, and the later ones
+        -- inside the compile.  A failure must not leave the session in use.
+        for extra = 0, 2 * 1024 * 1024, 64 do
+            if renew then
+                instance = new()
+            end
+            collectgarbage('collect')
+            limit = math.max(memlimit.used(), memlimit.minsize()) + extra
+            local called, result = pcall(limited)
+            memlimit.maxsize(0)
+
+            local retry, err = instance:compile('retry', '<p>ok</p>', 'x-',
+                                                names)
+            if not retry then
+                return failures, extra .. ': ' .. tostring(err)
+            elseif called and result then
+                return failures
+            end
+            failures = failures + 1
+        end
+        return failures, 'the compile never succeeded'
+    ]]
+
+    -- With one compiler the pools stay, and with a new one for every limit
+    -- their creation and first release fail too.
+    for _, renew in ipairs({
+        'false',
+        'true',
+    }) do
+        local ok, failures, message = run((source:gsub('%.%.%.', renew, 1)))
+        assert.is_true(ok, failures)
+        assert.is_nil(message)
+        assert.greater(failures, 0)
+    end
+end
+
 function testcase.result_pool_oom_returns_no_ir_and_allows_a_later_compile()
     local ok, failed, typed, recovered = run([[
         local memlimit = require('memlimit')
         local errorlib = require('error')
         local errors = require('reflow.error')
-        local compile = require('reflow.compile')
+        local compiler = require('reflow.compile')()
+        local function compile(...)
+            return compiler:compile(...)
+        end
         local html = string.rep('x', 1024 * 1024)
 
         collectgarbage('collect')
@@ -285,7 +453,10 @@ function testcase.x_data_pool_oom_returns_no_ir_and_allows_a_later_compile()
         local memlimit = require('memlimit')
         local errorlib = require('error')
         local errors = require('reflow.error')
-        local compile = require('reflow.compile')
+        local compiler = require('reflow.compile')()
+        local function compile(...)
+            return compiler:compile(...)
+        end
         local html = '<div x-data="scope: [' .. string.rep('null,', 8192) ..
                          'null]"></div>'
         local attributed = false

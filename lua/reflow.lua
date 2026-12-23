@@ -55,6 +55,8 @@ end
 --- @field _templates table<string, userdata> registered compiled templates
 --- @field _order string[] registered names in registration order
 --- @field _selector_cache reflow.selector_cache
+--- @field _compiler userdata the compiler instance, which reuses the work
+---   memory of its compilations
 --- @field _interpreter userdata the renderer instance, which reuses the memory
 ---   of its renders
 local Engine = {}
@@ -77,7 +79,8 @@ function Engine:compile(name, html)
         })
     end
 
-    local ir, err = compile(name, html, self._prefix, self._helper_names)
+    local ir, err = self._compiler:compile(name, html, self._prefix,
+                                           self._helper_names)
     if not ir then
         return nil, err
     end
@@ -277,6 +280,7 @@ local function new(config)
         _templates = {},
         _order = {},
         _selector_cache = cache,
+        _compiler = compile(),
         _interpreter = interpret(),
     }, Engine)
 end

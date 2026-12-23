@@ -62,7 +62,7 @@ static int parse_data(const directive_parse_ctx_t *ctx, const char *suffix,
                       directive_parse_error_t *error)
 {
     int base               = 0;
-    pool_t *pool           = NULL;
+    pool_t *pool           = ctx->scratch;
     char *wrapped          = NULL;
     reflow_value_t *scopes = NULL;
     json5_error_t cause    = {0};
@@ -83,11 +83,6 @@ static int parse_data(const directive_parse_ctx_t *ctx, const char *suffix,
     }
     base = lua_gettop(ctx->L);
 
-    pool = pool_new(ctx->L, 0);
-    if (pool == NULL) {
-        error->message = "out of memory while parsing x-data";
-        return -1;
-    }
     wrapped = (char *)pool_alloc(pool, source_len + 3);
     if (wrapped == NULL) {
         goto cleanup;
@@ -126,7 +121,7 @@ cleanup:
                              "out of memory while parsing x-data" :
                              "failed to parse x-data";
     }
-    pool_delete(ctx->L, pool);
+    pool_reset(pool);
     lua_settop(ctx->L, base);
     errno = errnum;
     return status;
@@ -405,25 +400,20 @@ static int parse_expression_as(const directive_parse_ctx_t *ctx,
 {
     lua_State *L                    = ctx->L;
     int base                        = lua_gettop(L);
-    pool_t *scratch                 = NULL;
+    pool_t *scratch                 = ctx->scratch;
     reflow_expression_t *expression = NULL;
     reflow_expr_error_t parse_error = {0};
     const reflow_expr_t *unknown    = NULL;
     int status                      = -1;
     int errnum                      = 0;
 
-    scratch = pool_new(L, 0);
-    if (scratch == NULL) {
-        error->message = oom_message;
-        return -1;
-    }
     status = reflow_expr_parse(ir_pool(ctx->ir), scratch, source, source_len,
                                &expression, &parse_error);
     if (status == 0) {
         status = find_unknown_helper(ctx, scratch, expression->root, &unknown);
     }
     errnum = errno;
-    pool_delete(L, scratch);
+    pool_reset(scratch);
     lua_settop(L, base);
     errno = errnum;
 
@@ -951,7 +941,7 @@ static void release_scratch(lua_State *L, pool_t *scratch, int base)
 {
     int errnum = errno;
 
-    pool_delete(L, scratch);
+    pool_reset(scratch);
     lua_settop(L, base);
     errno = errnum;
 }
@@ -966,7 +956,7 @@ static int parse_with(const directive_parse_ctx_t *ctx, const char *suffix,
 {
     lua_State *L          = ctx->L;
     int base              = lua_gettop(L);
-    pool_t *scratch       = NULL;
+    pool_t *scratch       = ctx->scratch;
     size_t pos            = 0;
     size_t count          = 0;
     const ir_with_t *with = NULL;
@@ -979,12 +969,6 @@ static int parse_with(const directive_parse_ctx_t *ctx, const char *suffix,
         errno          = EINVAL;
         return -1;
     }
-    scratch = pool_new(L, 0);
-    if (scratch == NULL) {
-        error->message = WITH_OOM_MESSAGE;
-        return -1;
-    }
-
     while (1) {
         size_t name_start               = 0;
         size_t name_len                 = 0;

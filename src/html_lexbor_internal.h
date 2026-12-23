@@ -30,6 +30,8 @@
 #include <lexbor/html/base.h>
 #include <lexbor/html/token.h>
 
+#include "pool.h"
+
 /**
  * Token callback invoked synchronously by the pool-backed Lexbor session.
  *
@@ -42,18 +44,20 @@ typedef lxb_html_token_t *(*reflow_html_lexbor_token_f)(
     lxb_html_tokenizer_t *tokenizer, lxb_html_token_t *token, void *ctx);
 
 /**
- * Tokenize one HTML input through a temporary pool-backed Lexbor session.
+ * Tokenize one HTML input through a Lexbor session that allocates from pool.
  *
- * token_done must be non-NULL.  html may be NULL only when html_len is zero.
- * The callback is invoked synchronously and must obey the borrowed-token
- * contract above.  The temporary tokenizer and its pool are released before
- * this function returns, including when the callback raises a Lua error.
+ * pool and token_done must be non-NULL.  html may be NULL only when html_len
+ * is zero.  The callback is invoked synchronously and must obey the
+ * borrowed-token contract above.  The tokenizer is destroyed and pool is
+ * emptied with pool_reset before this function returns, including when the
+ * callback raises a Lua error, so pool must hold nothing else.
  *
  * @return A lua_pcall status.  On LUA_OK, lexbor_status reports the tokenizer
  *         result.  On a Lua error, the original error value remains on the Lua
  *         stack and lexbor_status reports the last completed Lexbor operation.
  */
-int reflow_html_lexbor_tokenize(lua_State *L, const char *html, size_t html_len,
+int reflow_html_lexbor_tokenize(lua_State *L, pool_t *pool, const char *html,
+                                size_t html_len,
                                 reflow_html_lexbor_token_f token_done,
                                 void *token_ctx, lxb_status_t *lexbor_status);
 

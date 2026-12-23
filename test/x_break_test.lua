@@ -3,7 +3,10 @@ local testcase = require('testcase')
 local assert = require('assert')
 local errorlib = require('error')
 local reflow_error = require('reflow.error')
-local compile = require('reflow.compile')
+local compiler = require('reflow.compile')()
+local function compile(...)
+    return compiler:compile(...)
+end
 
 local OUTSIDE = 'x-break / x-break-if outside of x-for or x-each'
 

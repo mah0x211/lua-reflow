@@ -3,7 +3,10 @@ local testcase = require('testcase')
 local assert = require('assert')
 local errorlib = require('error')
 local reflow_error = require('reflow.error')
-local compile = require('reflow.compile')
+local compiler = require('reflow.compile')()
+local function compile(...)
+    return compiler:compile(...)
+end
 local newstate = require('newstate')
 
 local HELPERS = {
@@ -359,7 +362,10 @@ function testcase.x_text_oom_returns_no_ir_and_allows_a_later_compile()
         local memlimit = require('memlimit')
         local errorlib = require('error')
         local errors = require('reflow.error')
-        local compile = require('reflow.compile')
+        local compiler = require('reflow.compile')()
+        local function compile(...)
+            return compiler:compile(...)
+        end
         local html = '<p x-text="' .. string.rep('[', 4096) .. '0' ..
                          string.rep(']', 4096) .. '"></p>'
 

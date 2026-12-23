@@ -3,7 +3,10 @@ local testcase = require('testcase')
 local assert = require('assert')
 local errorlib = require('error')
 local reflow_error = require('reflow.error')
-local compile = require('reflow.compile')
+local compiler = require('reflow.compile')()
+local function compile(...)
+    return compiler:compile(...)
+end
 local interpret = require('reflow.interpret')
 local newstate = require('newstate')
 
@@ -159,7 +162,10 @@ end
 function testcase.instance_and_its_pools_are_collected_when_unreachable()
     local ok, held, released = newstate.new():dostring([[
         local memlimit = require('memlimit')
-        local compile = require('reflow.compile')
+        local compiler = require('reflow.compile')()
+        local function compile(...)
+            return compiler:compile(...)
+        end
         local interpret = require('reflow.interpret')
         local ir = assert(compile('t', string.rep('<p>abcdefgh</p>', 16384),
                                   'x-', {}))
@@ -259,7 +265,10 @@ function testcase.render_reports_out_of_memory_and_recovers()
         local memlimit = require('memlimit')
         local errorlib = require('error')
         local errors = require('reflow.error')
-        local compile = require('reflow.compile')
+        local compiler = require('reflow.compile')()
+        local function compile(...)
+            return compiler:compile(...)
+        end
         local interpret = require('reflow.interpret')
         local renderer = interpret()
         local ir = assert(compile('oom', string.rep('<p>abcdefgh</p>', 16384),
