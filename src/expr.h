@@ -27,6 +27,7 @@
 
 #include "value.h"
 
+struct arena_t;
 struct pool_t;
 typedef struct reflow_expr_t reflow_expr_t;
 typedef struct reflow_expr_object_entry_t reflow_expr_object_entry_t;
@@ -142,9 +143,10 @@ typedef struct reflow_expr_error_t {
     size_t detail_len;
 } reflow_expr_error_t;
 
-/* The result pool owns the returned immutable tree. The caller may release or
- * reuse the scratch pool immediately after this function returns. */
-int reflow_expr_parse(struct pool_t *result_pool, struct pool_t *scratch_pool,
+/* arena owns the returned immutable tree, and what a failed parse left. The
+ * caller may release or reuse the scratch pool immediately after this function
+ * returns. */
+int reflow_expr_parse(struct arena_t *arena, struct pool_t *scratch_pool,
                       const char *source, size_t source_len,
                       reflow_expression_t **result, reflow_expr_error_t *error);
 

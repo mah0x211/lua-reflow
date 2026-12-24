@@ -449,7 +449,7 @@ static void on_document_end(void *data)
             ctx, ctx->misplaced_break,
             "x-break / x-break-if outside of x-for or x-each");
     }
-    if (dom_index_build(ctx->ir) != 0) {
+    if (dom_index_build(ctx->ir, ctx->scratch) != 0) {
         compile_raise_ir_error(ctx);
     }
 }
@@ -476,9 +476,9 @@ static void on_comment(void *data, const char *text, size_t text_len)
     }
 }
 
-/* Borrow the helper names from the table at idx into an array owned by the
- * result pool. The table stays referenced by the caller for the whole
- * compilation, so the borrowed strings remain valid. */
+/* Borrow the helper names from the table at idx into an array that
+ * release_helper_names frees. The table stays referenced by the caller for the
+ * whole compilation, so the borrowed strings remain valid. */
 static int collect_helper_names(lua_State *L, int idx, ir_t *ir,
                                 directive_helper_name_t **helpers,
                                 size_t *count)
@@ -495,8 +495,12 @@ static int collect_helper_names(lua_State *L, int idx, ir_t *ir,
     if (n == 0) {
         return 0;
     }
-    *helpers = (directive_helper_name_t *)pool_calloc(ir_pool(ir), n,
-                                                      sizeof(**helpers));
+    if (n > SIZE_MAX / sizeof(**helpers)) {
+        errno = ENOMEM;
+        return -1;
+    }
+    *helpers = (directive_helper_name_t *)arena_large_alloc(
+        ir_arena(ir), n * sizeof(**helpers));
     if (*helpers == NULL) {
         return -1;
     }
@@ -516,7 +520,7 @@ static void release_helper_names(ir_t *ir, directive_helper_name_t *helpers)
     int errnum = errno;
 
     if (helpers != NULL) {
-        (void)pool_free(ir_pool(ir), helpers);
+        arena_large_free(ir_arena(ir), helpers);
     }
     errno = errnum;
 }

@@ -407,7 +407,7 @@ static int parse_expression_as(const directive_parse_ctx_t *ctx,
     int status                      = -1;
     int errnum                      = 0;
 
-    status = reflow_expr_parse(ir_pool(ctx->ir), scratch, source, source_len,
+    status = reflow_expr_parse(ir_arena(ctx->ir), scratch, source, source_len,
                                &expression, &parse_error);
     if (status == 0) {
         status = find_unknown_helper(ctx, scratch, expression->root, &unknown);
@@ -1075,7 +1075,7 @@ static int parse_with(const directive_parse_ctx_t *ctx, const char *suffix,
             set_error_location(error, source, source_len, value_start);
             return fail_with_pushed_message(L, error);
         }
-        if (reflow_expr_parse(ir_pool(ctx->ir), scratch, source + value_start,
+        if (reflow_expr_parse(ir_arena(ctx->ir), scratch, source + value_start,
                               value_end - value_start, &expression,
                               &parse_error) != 0) {
             release_scratch(L, scratch, base);

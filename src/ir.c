@@ -29,15 +29,17 @@
 #include "compat.h"
 #include "ir.h"
 #include "ir_internal.h"
-#include "pool.h"
 #include "value.h"
 
 typedef struct ir_new_ctx_t {
     ir_t *ir;
 } ir_new_ctx_t;
 
+/* Size of the chunks an IR grows by. */
+#define IR_CHUNK_SIZE ((size_t)16 * 1024)
+
 enum {
-    IR_USERVALUE_POOL = 1,
+    IR_USERVALUE_ARENA = 1,
     IR_USERVALUE_NAME,
     IR_USERVALUE_HTML,
     IR_USERVALUE_COUNT = IR_USERVALUE_HTML
@@ -47,9 +49,9 @@ static int ir_gc_lua(lua_State *L)
 {
     ir_owner_internal_t *owner = (ir_owner_internal_t *)lua_touserdata(L, 1);
 
-    if (owner != NULL && owner->pool != NULL) {
-        pool_delete(L, owner->pool);
-        owner->pool         = NULL;
+    if (owner != NULL && owner->arena != NULL) {
+        arena_delete(L, owner->arena);
+        owner->arena        = NULL;
         owner->public.root  = NULL;
         owner->public.name  = (ir_string_t){0};
         owner->public.html  = (ir_string_t){0};
@@ -76,7 +78,7 @@ static int ir_new_protected(lua_State *L)
     ir_new_ctx_t *ctx          = (ir_new_ctx_t *)lua_touserdata(L, 1);
     ir_owner_internal_t *owner = NULL;
     ir_t *ir                   = NULL;
-    pool_t *pool               = NULL;
+    arena_t *arena             = NULL;
     int owner_idx              = 0;
     int uservalue_idx          = 0;
 
@@ -94,17 +96,17 @@ static int ir_new_protected(lua_State *L)
     lua_pushvalue(L, uservalue_idx);
     reflow_setuservalue(L, owner_idx);
 
-    pool = pool_new(L, 0);
-    if (pool == NULL) {
+    arena = arena_new(L, IR_CHUNK_SIZE);
+    if (arena == NULL) {
         return 0;
     }
 
-    /* The array slot was reserved before pool_new.  Connect the Lua strong
+    /* The array slot was reserved before arena_new.  Connect the Lua strong
      * reference before publishing the C pointer to the owner's finalizer. */
     lua_pushvalue(L, -1);
-    lua_rawseti(L, uservalue_idx, IR_USERVALUE_POOL);
-    owner->pool = pool;
-    ctx->ir     = ir;
+    lua_rawseti(L, uservalue_idx, IR_USERVALUE_ARENA);
+    owner->arena = arena;
+    ctx->ir      = ir;
 
     lua_settop(L, owner_idx);
     return 1;
@@ -147,56 +149,36 @@ ir_t *ir_new(lua_State *L)
     }
 }
 
-pool_t *ir_pool(ir_t *ir)
+arena_t *ir_arena(ir_t *ir)
 {
     ir_owner_internal_t *owner = (ir_owner_internal_t *)ir;
 
-    if (owner == NULL || owner->pool == NULL) {
+    if (owner == NULL || owner->arena == NULL) {
         errno = EINVAL;
         return NULL;
     }
-    return owner->pool;
+    return owner->arena;
 }
 
 static int copy_string(ir_t *ir, const char *data, size_t len,
                        ir_string_t *result)
 {
-    pool_t *pool = ir_pool(ir);
-    char *copy   = NULL;
+    arena_t *arena = ir_arena(ir);
+    char *copy     = NULL;
 
-    if (pool == NULL || result == NULL || (data == NULL && len != 0)) {
+    if (arena == NULL || result == NULL || (data == NULL && len != 0)) {
         errno = EINVAL;
         return -1;
-    } else if (len == SIZE_MAX) {
-        errno = ENOMEM;
-        return -1;
     }
-
-    copy = (char *)pool_alloc(pool, len + 1);
+    copy = arena_copy_string(arena, data, len);
     if (copy == NULL) {
         return -1;
     }
-    if (len != 0) {
-        memcpy(copy, data, len);
-    }
-    copy[len] = '\0';
-    *result   = (ir_string_t){
+    *result = (ir_string_t){
         .data = copy,
         .len  = len,
     };
     return 0;
-}
-
-static void release_string(ir_t *ir, ir_string_t *value)
-{
-    int errnum = errno;
-
-    if (ir_pool(ir) != NULL && value != NULL && value->data != NULL) {
-        /* The read contract exposes pool-owned mutable copies as const. */
-        pool_free(ir_pool(ir), (void *)(uintptr_t)value->data);
-        *value = (ir_string_t){0};
-    }
-    errno = errnum;
 }
 
 static void init_node(ir_node_t *node, ir_node_private_t *private,
@@ -258,15 +240,15 @@ void ir_set_source(lua_State *L, int owner_idx, ir_t *ir, int name_idx,
 
 ir_root_t *ir_new_root(ir_t *ir)
 {
-    pool_t *pool                 = ir_pool(ir);
+    arena_t *arena               = ir_arena(ir);
     ir_root_internal_t *internal = NULL;
     ir_root_t *root              = NULL;
 
-    if (pool == NULL || ir->root != NULL) {
+    if (arena == NULL || ir->root != NULL) {
         errno = EINVAL;
         return NULL;
     }
-    internal = (ir_root_internal_t *)pool_calloc(pool, 1, sizeof(*internal));
+    internal = (ir_root_internal_t *)arena_calloc(arena, 1, sizeof(*internal));
     if (internal == NULL) {
         return NULL;
     }
@@ -281,20 +263,20 @@ ir_element_t *ir_new_element(ir_t *ir, const char *tag_name,
                              size_t tag_name_len, size_t source_start,
                              size_t source_end)
 {
-    pool_t *pool                    = ir_pool(ir);
+    arena_t *arena                  = ir_arena(ir);
     ir_string_t tag                 = {0};
     ir_element_internal_t *internal = NULL;
     ir_element_t *element           = NULL;
 
-    if (pool == NULL || source_start > source_end) {
+    if (arena == NULL || source_start > source_end) {
         errno = EINVAL;
         return NULL;
     } else if (copy_string(ir, tag_name, tag_name_len, &tag) != 0) {
         return NULL;
     }
-    internal = (ir_element_internal_t *)pool_calloc(pool, 1, sizeof(*internal));
+    internal =
+        (ir_element_internal_t *)arena_calloc(arena, 1, sizeof(*internal));
     if (internal == NULL) {
-        release_string(ir, &tag);
         return NULL;
     }
     element = &internal->public;
@@ -307,17 +289,16 @@ ir_element_t *ir_new_element(ir_t *ir, const char *tag_name,
 
 ir_text_t *ir_new_text(ir_t *ir, const char *text, size_t text_len)
 {
-    pool_t *pool                 = ir_pool(ir);
+    arena_t *arena               = ir_arena(ir);
     ir_string_t copy             = {0};
     ir_text_internal_t *internal = NULL;
     ir_text_t *node              = NULL;
 
-    if (pool == NULL || copy_string(ir, text, text_len, &copy) != 0) {
+    if (arena == NULL || copy_string(ir, text, text_len, &copy) != 0) {
         return NULL;
     }
-    internal = (ir_text_internal_t *)pool_calloc(pool, 1, sizeof(*internal));
+    internal = (ir_text_internal_t *)arena_calloc(arena, 1, sizeof(*internal));
     if (internal == NULL) {
-        release_string(ir, &copy);
         return NULL;
     }
     node = &internal->public;
@@ -328,17 +309,17 @@ ir_text_t *ir_new_text(ir_t *ir, const char *text, size_t text_len)
 
 ir_comment_t *ir_new_comment(ir_t *ir, const char *text, size_t text_len)
 {
-    pool_t *pool                    = ir_pool(ir);
+    arena_t *arena                  = ir_arena(ir);
     ir_string_t copy                = {0};
     ir_comment_internal_t *internal = NULL;
     ir_comment_t *node              = NULL;
 
-    if (pool == NULL || copy_string(ir, text, text_len, &copy) != 0) {
+    if (arena == NULL || copy_string(ir, text, text_len, &copy) != 0) {
         return NULL;
     }
-    internal = (ir_comment_internal_t *)pool_calloc(pool, 1, sizeof(*internal));
+    internal =
+        (ir_comment_internal_t *)arena_calloc(arena, 1, sizeof(*internal));
     if (internal == NULL) {
-        release_string(ir, &copy);
         return NULL;
     }
     node = &internal->public;
@@ -392,7 +373,7 @@ int ir_append_attr(ir_element_t *element, const char *name, size_t name_len,
                    const char *value, size_t value_len)
 {
     ir_t *ir               = NULL;
-    pool_t *pool           = NULL;
+    arena_t *arena         = NULL;
     ir_string_t name_copy  = {0};
     ir_string_t value_copy = {0};
     ir_attr_t *attr        = NULL;
@@ -403,10 +384,10 @@ int ir_append_attr(ir_element_t *element, const char *name, size_t name_len,
         errno = EINVAL;
         return -1;
     }
-    ir   = node_private(&element->node)->owner;
-    pool = ir_pool(ir);
-    list = &element->attrs;
-    if (pool == NULL) {
+    ir    = node_private(&element->node)->owner;
+    arena = ir_arena(ir);
+    list  = &element->attrs;
+    if (arena == NULL) {
         return -1;
     } else if (list->count == SIZE_MAX) {
         errno = ENOMEM;
@@ -414,13 +395,10 @@ int ir_append_attr(ir_element_t *element, const char *name, size_t name_len,
     } else if (copy_string(ir, name, name_len, &name_copy) != 0) {
         return -1;
     } else if (copy_string(ir, value, value_len, &value_copy) != 0) {
-        release_string(ir, &name_copy);
         return -1;
     }
-    attr = (ir_attr_t *)pool_calloc(pool, 1, sizeof(*attr));
+    attr = (ir_attr_t *)arena_calloc(arena, 1, sizeof(*attr));
     if (attr == NULL) {
-        release_string(ir, &value_copy);
-        release_string(ir, &name_copy);
         return -1;
     }
     attr->name  = name_copy;
@@ -442,23 +420,23 @@ int ir_element_has_data(const ir_element_t *element)
 }
 
 /* Return the directive slots of an element owned by an IR, allocating them
- * from the result pool on first use. */
+ * from the arena of the IR on first use. */
 static ir_directives_t *element_directives(ir_element_t *element)
 {
     ir_node_private_t *node_state = node_private(&element->node);
-    pool_t *pool                  = NULL;
+    arena_t *arena                = NULL;
 
     if (node_state == NULL || node_state->owner == NULL) {
         errno = EINVAL;
         return NULL;
     }
-    pool = ir_pool(node_state->owner);
-    if (pool == NULL) {
+    arena = ir_arena(node_state->owner);
+    if (arena == NULL) {
         return NULL;
     }
     if (element->directives == NULL) {
-        element->directives = (ir_directives_t *)pool_calloc(
-            pool, 1, sizeof(*element->directives));
+        element->directives = (ir_directives_t *)arena_calloc(
+            arena, 1, sizeof(*element->directives));
     }
     return element->directives;
 }
@@ -598,9 +576,8 @@ int ir_append_bind(ir_element_t *element, const char *name, size_t name_len,
     if (copy_string(ir, name, name_len, &name_copy) != 0) {
         return -1;
     }
-    bind = (ir_bind_t *)pool_calloc(ir_pool(ir), 1, sizeof(*bind));
+    bind = (ir_bind_t *)arena_calloc(ir_arena(ir), 1, sizeof(*bind));
     if (bind == NULL) {
-        release_string(ir, &name_copy);
         return -1;
     }
     bind->name       = name_copy;
@@ -665,9 +642,8 @@ int ir_append_with(ir_element_t *element, const char *name, size_t name_len,
     if (copy_string(ir, name, name_len, &name_copy) != 0) {
         return -1;
     }
-    with = (ir_with_t *)pool_calloc(ir_pool(ir), 1, sizeof(*with));
+    with = (ir_with_t *)arena_calloc(ir_arena(ir), 1, sizeof(*with));
     if (with == NULL) {
-        release_string(ir, &name_copy);
         return -1;
     }
     with->name       = name_copy;
@@ -755,14 +731,14 @@ int ir_set_else(ir_element_t *element)
 
 ir_chain_t *ir_new_chain(ir_t *ir, size_t source_start, size_t source_end)
 {
-    pool_t *pool      = ir_pool(ir);
+    arena_t *arena    = ir_arena(ir);
     ir_chain_t *chain = NULL;
 
-    if (pool == NULL || source_start > source_end) {
+    if (arena == NULL || source_start > source_end) {
         errno = EINVAL;
         return NULL;
     }
-    chain = (ir_chain_t *)pool_calloc(pool, 1, sizeof(*chain));
+    chain = (ir_chain_t *)arena_calloc(arena, 1, sizeof(*chain));
     if (chain == NULL) {
         return NULL;
     }
@@ -776,10 +752,10 @@ static int append_branch(ir_t *ir, ir_branch_list_t *list,
                          const struct reflow_expression_t *condition,
                          ir_node_t *node)
 {
-    pool_t *pool        = ir_pool(ir);
+    arena_t *arena      = ir_arena(ir);
     ir_branch_t *branch = NULL;
 
-    if (pool == NULL || node == NULL || node->type != IR_ELEMENT) {
+    if (arena == NULL || node == NULL || node->type != IR_ELEMENT) {
         errno = EINVAL;
         return -1;
     }
@@ -787,7 +763,7 @@ static int append_branch(ir_t *ir, ir_branch_list_t *list,
         errno = ENOMEM;
         return -1;
     }
-    branch = (ir_branch_t *)pool_calloc(pool, 1, sizeof(*branch));
+    branch = (ir_branch_t *)arena_calloc(arena, 1, sizeof(*branch));
     if (branch == NULL) {
         return -1;
     }
@@ -943,12 +919,11 @@ int ir_set_for(ir_element_t *element, const char *name, size_t name_len,
         return -1;
     }
     ir    = node_private(&element->node)->owner;
-    range = (ir_for_t *)pool_calloc(ir_pool(ir), 1, sizeof(*range));
+    range = (ir_for_t *)arena_calloc(ir_arena(ir), 1, sizeof(*range));
     if (range == NULL) {
         return -1;
     }
     if (copy_string(ir, name, name_len, &range->name) != 0) {
-        (void)pool_free(ir_pool(ir), range);
         return -1;
     }
     /* Adding +0.0 turns -0 into +0 and keeps every other value. */
@@ -985,17 +960,14 @@ int ir_set_each(ir_element_t *element, const char *item, size_t item_len,
         return -1;
     }
     ir   = node_private(&element->node)->owner;
-    each = (ir_each_t *)pool_calloc(ir_pool(ir), 1, sizeof(*each));
+    each = (ir_each_t *)arena_calloc(ir_arena(ir), 1, sizeof(*each));
     if (each == NULL) {
         return -1;
     }
     if (copy_string(ir, item, item_len, &each->item) != 0) {
-        (void)pool_free(ir_pool(ir), each);
         return -1;
     }
     if (index != NULL && copy_string(ir, index, index_len, &each->index) != 0) {
-        release_string(ir, &each->item);
-        (void)pool_free(ir_pool(ir), each);
         return -1;
     }
     each->collection = collection;

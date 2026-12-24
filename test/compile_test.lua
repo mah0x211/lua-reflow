@@ -247,6 +247,29 @@ function testcase.ir_refers_to_the_html_instead_of_copying_it()
     assert.is_true(intact)
 end
 
+function testcase.ir_packs_its_nodes_and_strings()
+    -- An element with an attribute and a text is about 400 bytes of structures,
+    -- strings and index entries on a 64-bit system. Rounding every block up, or
+    -- keeping a header for each, would exceed the limit.
+    local ok, per_element = run([[
+        local compiler = require('reflow.compile')()
+        local count = 5000
+        local html = string.rep('<b class="a">x</b>', count)
+        assert(compiler:compile('page', '<p>x</p>', 'x-', {}))
+        collectgarbage('collect')
+        collectgarbage('collect')
+        local before = collectgarbage('count')
+        local ir = assert(compiler:compile('page', html, 'x-', {}))
+        collectgarbage('collect')
+        collectgarbage('collect')
+        local grown = collectgarbage('count') - before
+        assert(ir)
+        return grown * 1024 / count
+    ]])
+    assert.is_true(ok, per_element)
+    assert.less(per_element, 480)
+end
+
 function testcase.rejects_invalid_input_contract_with_compile_errors()
     local invalid = {
         function()

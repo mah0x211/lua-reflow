@@ -35,11 +35,11 @@ typedef struct json5_error_t {
 } json5_error_t;
 
 /**
- * Parse one complete JSON5 value and copy it into the result owner's pool.
+ * Parse one complete JSON5 value and copy it into the IR.
  *
  * temporary_pool owns every yyjson allocation and the iterative traversal
  * stack. The yyjson document is released before this function returns. On
- * success, result points only into the ir result pool.
+ * success, result points only into the arena of ir.
  *
  * @return 0 on success, or -1 with errno set to EINVAL for invalid JSON5,
  *         ENOMEM for allocation failure, or EIO for an unexpected value type.

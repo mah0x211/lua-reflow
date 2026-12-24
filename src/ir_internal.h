@@ -26,8 +26,8 @@
 #include <lua.h>
 #include <stddef.h>
 
+#include "arena.h"
 #include "ir.h"
-#include "pool.h"
 #include "value.h"
 
 typedef struct ir_node_private_t {
@@ -38,7 +38,7 @@ typedef struct ir_node_private_t {
 
 typedef struct ir_owner_internal_t {
     ir_t public;
-    pool_t *pool;
+    arena_t *arena;
 } ir_owner_internal_t;
 
 typedef struct ir_root_internal_t {
@@ -63,7 +63,12 @@ typedef struct ir_comment_internal_t {
 
 void ir_init_metatable(lua_State *L);
 ir_t *ir_new(lua_State *L);
-pool_t *ir_pool(ir_t *ir);
+/* The arena that holds the nodes, strings, values, expressions and the DOM
+ * index of the IR. They live as long as the IR and are never released one by
+ * one, so they are cut from it without a header; what a failed build leaves
+ * behind goes away with the IR. Memory that is released during the build
+ * belongs elsewhere. */
+arena_t *ir_arena(ir_t *ir);
 /* Make the IR at owner_idx refer to the Lua strings at name_idx and html_idx.
  * They are kept in its owner table instead of being copied: the collector does
  * not move a string, so the addresses stay valid as long as the IR lives. The

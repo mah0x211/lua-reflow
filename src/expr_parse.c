@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "arena.h"
 #include "expr.h"
 #include "pool.h"
 #include "value.h"
@@ -67,7 +68,7 @@ typedef struct expr_frame_t {
 } expr_frame_t;
 
 typedef struct expr_parser_t {
-    pool_t *result_pool;
+    arena_t *arena;
     pool_t *temporary;
     const char *source;
     size_t source_len;
@@ -212,24 +213,12 @@ static int read_identifier(expr_parser_t *parser, size_t *start, size_t *len)
 static int copy_string(expr_parser_t *parser, const char *data, size_t len,
                        reflow_expr_string_t *result)
 {
-    pool_t *pool = parser->result_pool;
-    char *copy   = NULL;
+    char *copy = arena_copy_string(parser->arena, data, len);
 
-    if (pool == NULL) {
-        return -1;
-    } else if (len == SIZE_MAX) {
-        errno = ENOMEM;
-        return -1;
-    }
-    copy = (char *)pool_alloc(pool, len + 1);
     if (copy == NULL) {
         return -1;
     }
-    if (len != 0) {
-        memcpy(copy, data, len);
-    }
-    copy[len] = '\0';
-    *result   = (reflow_expr_string_t){
+    *result = (reflow_expr_string_t){
         .data = copy,
         .len  = len,
     };
@@ -240,7 +229,7 @@ static reflow_value_t *new_value(expr_parser_t *parser,
                                  reflow_value_type_t type)
 {
     reflow_value_t *value =
-        (reflow_value_t *)pool_calloc(parser->result_pool, 1, sizeof(*value));
+        (reflow_value_t *)arena_calloc(parser->arena, 1, sizeof(*value));
 
     if (value != NULL) {
         value->type = type;
@@ -277,18 +266,10 @@ static reflow_value_t *new_string_value(expr_parser_t *parser, const char *data,
     if (value == NULL) {
         return NULL;
     }
-    if (len == SIZE_MAX) {
-        errno = ENOMEM;
-        return NULL;
-    }
-    copy = (char *)pool_alloc(parser->result_pool, len + 1);
+    copy = arena_copy_string(parser->arena, data, len);
     if (copy == NULL) {
         return NULL;
     }
-    if (len != 0) {
-        memcpy(copy, data, len);
-    }
-    copy[len]             = '\0';
     value->as.string.data = copy;
     value->as.string.len  = len;
     return value;
@@ -297,13 +278,9 @@ static reflow_value_t *new_string_value(expr_parser_t *parser, const char *data,
 static reflow_expr_t *new_expr(expr_parser_t *parser, reflow_expr_type_t type,
                                size_t start, size_t end)
 {
-    pool_t *pool         = parser->result_pool;
-    reflow_expr_t *value = NULL;
+    reflow_expr_t *value =
+        (reflow_expr_t *)arena_calloc(parser->arena, 1, sizeof(*value));
 
-    if (pool == NULL) {
-        return NULL;
-    }
-    value = (reflow_expr_t *)pool_calloc(pool, 1, sizeof(*value));
     if (value != NULL) {
         value->type   = type;
         value->offset = start;
@@ -410,15 +387,13 @@ static int append_object_entry(expr_parser_t *parser,
                                reflow_expr_object_t *object, reflow_expr_t *key,
                                reflow_expr_t *value, int computed)
 {
-    pool_t *pool                      = parser->result_pool;
     reflow_expr_object_entry_t *entry = NULL;
 
-    if (pool == NULL) {
-        return -1;
-    } else if (object->count == SIZE_MAX) {
+    if (object->count == SIZE_MAX) {
         return fail_oom(parser);
     }
-    entry = (reflow_expr_object_entry_t *)pool_calloc(pool, 1, sizeof(*entry));
+    entry = (reflow_expr_object_entry_t *)arena_calloc(parser->arena, 1,
+                                                       sizeof(*entry));
     if (entry == NULL) {
         return fail_oom(parser);
     }
@@ -1239,22 +1214,22 @@ static int step_parser(expr_parser_t *parser)
     return fail_parse(parser, "invalid expression parser state");
 }
 
-int reflow_expr_parse(pool_t *result_pool, pool_t *scratch_pool,
-                      const char *source, size_t source_len,
-                      reflow_expression_t **result, reflow_expr_error_t *error)
+int reflow_expr_parse(arena_t *arena, pool_t *scratch_pool, const char *source,
+                      size_t source_len, reflow_expression_t **result,
+                      reflow_expr_error_t *error)
 {
     reflow_expression_t *expr = NULL;
     char *source_copy         = NULL;
     int status                = -1;
     expr_parser_t parser      = {
-        .result_pool = result_pool,
-        .temporary   = scratch_pool,
-        .source      = source,
-        .source_len  = source_len,
-        .error       = error,
+        .arena      = arena,
+        .temporary  = scratch_pool,
+        .source     = source,
+        .source_len = source_len,
+        .error      = error,
     };
 
-    if (result_pool == NULL || scratch_pool == NULL ||
+    if (arena == NULL || scratch_pool == NULL ||
         (source == NULL && source_len != 0) || result == NULL ||
         error == NULL) {
         errno = EINVAL;
@@ -1262,22 +1237,15 @@ int reflow_expr_parse(pool_t *result_pool, pool_t *scratch_pool,
     }
     *result = NULL;
     *error  = (reflow_expr_error_t){0};
-    if (source_len == SIZE_MAX) {
-        return fail_oom(&parser);
-    }
-    expr = (reflow_expression_t *)pool_calloc(result_pool, 1, sizeof(*expr));
+    expr    = (reflow_expression_t *)arena_calloc(arena, 1, sizeof(*expr));
     if (expr == NULL) {
         return fail_oom(&parser);
     }
-    source_copy = (char *)pool_alloc(result_pool, source_len + 1);
+    source_copy = arena_copy_string(arena, source, source_len);
     if (source_copy == NULL) {
         return fail_oom(&parser);
     }
-    if (source_len != 0) {
-        memcpy(source_copy, source, source_len);
-    }
-    source_copy[source_len] = '\0';
-    expr->source            = (reflow_expr_string_t){
+    expr->source = (reflow_expr_string_t){
         .data = source_copy,
         .len  = source_len,
     };
