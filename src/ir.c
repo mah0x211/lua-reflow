@@ -62,14 +62,15 @@ static int ir_gc_lua(lua_State *L)
 
 void ir_init_metatable(lua_State *L)
 {
-    if (luaL_newmetatable(L, REFLOW_IR_MT)) {
-        lua_pushcfunction(L, ir_gc_lua);
-        lua_setfield(L, -2, "__gc");
-        lua_pushstring(L, REFLOW_IR_MT);
-        lua_setfield(L, -2, "__name");
-        lua_pushstring(L, REFLOW_IR_MT);
-        lua_setfield(L, -2, "__metatable");
-    }
+    /* Set every field also when the metatable exists: a load that ran out of
+     * memory may have left it without some of them. */
+    luaL_newmetatable(L, REFLOW_IR_MT);
+    lua_pushcfunction(L, ir_gc_lua);
+    lua_setfield(L, -2, "__gc");
+    lua_pushstring(L, REFLOW_IR_MT);
+    lua_setfield(L, -2, "__name");
+    lua_pushstring(L, REFLOW_IR_MT);
+    lua_setfield(L, -2, "__metatable");
     lua_pop(L, 1);
 }
 

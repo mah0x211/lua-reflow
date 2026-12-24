@@ -303,14 +303,15 @@ LUALIB_API int luaopen_reflow_pool(lua_State *L)
 
     lua_errno_loadlib(L);
 
-    if (luaL_newmetatable(L, POOL_METATABLE_NAME)) {
-        lua_pushcfunction(L, pool_gc_lua);
-        lua_setfield(L, -2, "__gc");
-        lua_pushliteral(L, POOL_METATABLE_NAME);
-        lua_setfield(L, -2, "__metatable");
-        luaL_newlib(L, pool_methods);
-        lua_setfield(L, -2, "__index");
-    }
+    /* Set every field also when the metatable exists: a load that ran out of
+     * memory may have left it without some of them. */
+    luaL_newmetatable(L, POOL_METATABLE_NAME);
+    lua_pushcfunction(L, pool_gc_lua);
+    lua_setfield(L, -2, "__gc");
+    lua_pushliteral(L, POOL_METATABLE_NAME);
+    lua_setfield(L, -2, "__metatable");
+    luaL_newlib(L, pool_methods);
+    lua_setfield(L, -2, "__index");
     lua_pop(L, 1);
 
     luaL_newlib(L, module_funcs);
