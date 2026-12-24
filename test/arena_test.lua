@@ -54,6 +54,20 @@ function testcase.alloc_cuts_blocks_from_one_chunk_until_it_is_full()
     assert.equal(a:retained(), PAGE * 2)
 end
 
+function testcase.alloc_takes_a_new_chunk_when_alignment_passes_the_end()
+    -- Unaligned blocks can leave a rest smaller than the alignment, so that the
+    -- next aligned address is beyond the end of the chunk.
+    for rest = 0, 15 do
+        local a = assert(arena.new(PAGE))
+        for _ = 1, a:chunk_size() - rest do
+            assert(a:alloc(1, 1))
+        end
+        assert.equal(a:retained(), PAGE)
+        assert(a:alloc(16))
+        assert.equal(a:retained(), PAGE * 2)
+    end
+end
+
 function testcase.alloc_aligns_blocks()
     local a = assert(arena.new())
     assert(a:alloc(1))

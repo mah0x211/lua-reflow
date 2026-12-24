@@ -429,7 +429,10 @@ void *arena_alloc(arena_t *arena, size_t size, size_t alignment)
         return arena_large_alloc(arena, size);
     }
     cur = ((uintptr_t)arena->cur + alignment - 1) & ~(uintptr_t)(alignment - 1);
-    if (arena->cur == NULL || size > (size_t)((uintptr_t)arena->end - cur)) {
+    /* Aligning can pass the end of the chunk, when the rest of it is smaller
+     * than the alignment. */
+    if (arena->cur == NULL || cur > (uintptr_t)arena->end ||
+        size > (size_t)((uintptr_t)arena->end - cur)) {
         /* The rest of the current chunk is left unused. */
         arena_block_t *chunk = take_chunk(arena);
 
