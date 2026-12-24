@@ -3,7 +3,10 @@ local testcase = require('testcase')
 local assert = require('assert')
 local errorlib = require('error')
 local reflow_error = require('reflow.error')
-local compile = require('reflow.compile')
+local compiler = require('reflow.compile')()
+local function compile(...)
+    return compiler:compile(...)
+end
 
 local COMBINE = 'cannot combine structural directive with iteration ' ..
                     'directive on same element; use nesting'

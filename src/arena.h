@@ -72,6 +72,20 @@ void arena_delete(lua_State *L, arena_t *arena);
 void *arena_alloc(arena_t *arena, size_t size, size_t alignment);
 
 /**
+ * @brief Cut a zero-initialized block for count * size bytes with the default
+ * alignment.
+ * @return The block, or NULL with errno set to ENOMEM.
+ */
+void *arena_calloc(arena_t *arena, size_t count, size_t size);
+
+/**
+ * @brief Cut a copy of len bytes of data, followed by a NUL byte.  data may
+ * be NULL only when len is 0.  The copy is not aligned.
+ * @return The copy, or NULL with errno set to ENOMEM.
+ */
+char *arena_copy_string(arena_t *arena, const char *data, size_t len);
+
+/**
  * @brief Allocate a block of its own, aligned to the default alignment, that
  * arena_large_free releases.
  * @return The block, or NULL with errno set to ENOMEM.

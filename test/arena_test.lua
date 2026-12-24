@@ -54,6 +54,20 @@ function testcase.alloc_cuts_blocks_from_one_chunk_until_it_is_full()
     assert.equal(a:retained(), PAGE * 2)
 end
 
+function testcase.alloc_takes_a_new_chunk_when_alignment_passes_the_end()
+    -- Unaligned blocks can leave a rest smaller than the alignment, so that the
+    -- next aligned address is beyond the end of the chunk.
+    for rest = 0, 15 do
+        local a = assert(arena.new(PAGE))
+        for _ = 1, a:chunk_size() - rest do
+            assert(a:alloc(1, 1))
+        end
+        assert.equal(a:retained(), PAGE)
+        assert(a:alloc(16))
+        assert.equal(a:retained(), PAGE * 2)
+    end
+end
+
 function testcase.alloc_aligns_blocks()
     local a = assert(arena.new())
     assert(a:alloc(1))
@@ -66,6 +80,34 @@ function testcase.alloc_aligns_blocks()
     mem, err = a:alloc(8, 4096)
     assert.is_nil(mem)
     assert_errno(err, errno.EINVAL, 'reflow.arena.alloc')
+end
+
+function testcase.calloc_clears_a_reused_chunk()
+    local a = assert(arena.new(PAGE))
+    a:write(assert(a:alloc(64)), 0, string.rep('x', 64))
+    a:reset()
+    local mem = assert(a:calloc(4, 16))
+    assert.equal(a:read(mem, 0, 64), string.rep('\0', 64))
+    assert.is_true(a:is_aligned(mem, 8))
+end
+
+function testcase.calloc_reports_an_overflow_as_out_of_memory()
+    local a = assert(arena.new(PAGE))
+    local mem, err = a:calloc(2 ^ 52, 2 ^ 52)
+    assert.is_nil(mem)
+    assert_errno(err, errno.ENOMEM, 'reflow.arena.calloc')
+    assert.equal(a:retained(), 0)
+end
+
+function testcase.copy_string_packs_strings_with_a_nul()
+    local a = assert(arena.new(PAGE))
+    a:write(assert(a:alloc(64)), 0, string.rep('x', 64))
+    a:reset()
+    local first = assert(a:copy_string('a\0b'))
+    assert(a:copy_string(''))
+    assert(a:copy_string('cd'))
+    -- the strings follow each other without padding
+    assert.equal(a:read(first, 0, 8), 'a\0b\0\0cd\0')
 end
 
 function testcase.large_requests_get_blocks_of_their_own()
@@ -168,6 +210,34 @@ function testcase.cutting_a_kept_chunk_does_not_allocate_lua_memory()
             a:alloc(16)
         end
         return collectgarbage('count') - before
+    ]])
+    assert.is_true(ok, grown)
+    assert.equal(grown, 0)
+end
+
+function testcase.releasing_large_allocations_does_not_allocate_lua_memory()
+    -- A release that allocates could raise an error out of a cleanup.
+    local ok, grown = newstate.new():dostring([[
+        if jit then
+            jit.off()
+        end
+        local a = require('reflow.arena').new()
+        local grown = 0
+        collectgarbage('collect')
+        collectgarbage('stop')
+        for _ = 1, 3 do
+            local mem = {}
+            for i = 1, 20 do
+                mem[i] = assert(a:large_alloc(16))
+            end
+            local before = collectgarbage('count')
+            for i = 1, 10 do
+                a:large_free(mem[i])
+            end
+            a:reset()
+            grown = grown + collectgarbage('count') - before
+        end
+        return grown
     ]])
     assert.is_true(ok, grown)
     assert.equal(grown, 0)

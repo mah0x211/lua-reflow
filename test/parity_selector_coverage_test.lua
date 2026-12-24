@@ -7,7 +7,10 @@
 require('luacov')
 local testcase = require('testcase')
 local assert = require('assert')
-local compile = require('reflow.compile')
+local compiler = require('reflow.compile')()
+local function compile(...)
+    return compiler:compile(...)
+end
 local selector = require('reflow.selector')
 
 local function assert_syntax_error(source, pattern)

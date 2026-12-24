@@ -27,6 +27,7 @@
 #include <stddef.h>
 
 #include "ir.h"
+#include "pool.h"
 
 /* When message_pushed is non-zero, message points to a Lua string that the
  * parser left at the top of the stack; the caller owns that stack slot. */
@@ -52,6 +53,9 @@ typedef struct directive_helper_name_t {
 typedef struct directive_parse_ctx_t {
     lua_State *L;
     ir_t *ir;
+    /* Work memory of one directive.  A parser empties it with pool_reset
+     * before returning, so it must hold nothing else. */
+    pool_t *scratch;
     ir_element_t *element;
     const char *attribute;
     size_t attribute_len;

@@ -29,6 +29,7 @@
 
 #include "expr.h"
 #include "ir.h"
+#include "ir_internal.h"
 #include "ir_lua.h"
 #include "value.h"
 
@@ -898,12 +899,24 @@ static int to_table_lua(lua_State *L)
     return 1;
 }
 
+/* ir:retained() returns the memory the intermediate representation holds. The
+ * strings of its name and HTML belong to Lua and are not included. */
+static int retained_lua(lua_State *L)
+{
+    const arena_t *arena = ir_arena(ir_check(L, 1));
+
+    lua_pushinteger(L, arena == NULL ? 0 : (lua_Integer)arena_retained(arena));
+    return 1;
+}
+
 void ir_lua_init(lua_State *L)
 {
     luaL_getmetatable(L, REFLOW_IR_MT);
-    lua_createtable(L, 0, 1);
+    lua_createtable(L, 0, 2);
     lua_pushcfunction(L, to_table_lua);
     lua_setfield(L, -2, "to_table");
+    lua_pushcfunction(L, retained_lua);
+    lua_setfield(L, -2, "retained");
     lua_setfield(L, -2, "__index");
     lua_pop(L, 1);
 }

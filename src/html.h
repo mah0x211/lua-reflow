@@ -26,6 +26,8 @@
 #include <lua.h>
 #include <stddef.h>
 
+#include "pool.h"
+
 /**
  * Dependency-neutral, synchronous HTML notification handler.
  *
@@ -63,10 +65,20 @@ typedef struct reflow_html_handler_t {
  * elements close at the end of their start tag; a self-closing mark on any
  * other HTML element is not a close operation.
  *
+ * The parser allocates its work memory from pool and empties it with
+ * pool_reset before returning, so pool must hold nothing else.  Handlers must
+ * not use pool.
+ *
  * @return LUA_OK on success or a lua_pcall status on failure.  On failure the
  *         original Lua error value is left on the stack top.
  */
-int reflow_html_parse(lua_State *L, const char *html, size_t html_len,
-                      const reflow_html_handler_t *handler);
+int reflow_html_parse(lua_State *L, pool_t *pool, const char *html,
+                      size_t html_len, const reflow_html_handler_t *handler);
+
+/**
+ * Report whether a parse that allocates from pool is running.  The answer is
+ * right also after a Lua error escaped from reflow_html_parse.
+ */
+int reflow_html_is_parsing(const pool_t *pool);
 
 #endif /* REFLOW_HTML_H */

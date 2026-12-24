@@ -25,18 +25,17 @@
 #include <string.h>
 
 #include "ir_internal.h"
-#include "pool.h"
 #include "value.h"
 
 static reflow_value_t *new_value(ir_t *ir, reflow_value_type_t type)
 {
-    pool_t *pool          = ir_pool(ir);
+    arena_t *arena        = ir_arena(ir);
     reflow_value_t *value = NULL;
 
-    if (pool == NULL) {
+    if (arena == NULL) {
         return NULL;
     }
-    value = (reflow_value_t *)pool_calloc(pool, 1, sizeof(*value));
+    value = (reflow_value_t *)arena_calloc(arena, 1, sizeof(*value));
     if (value != NULL) {
         value->type = type;
     }
@@ -46,26 +45,18 @@ static reflow_value_t *new_value(ir_t *ir, reflow_value_type_t type)
 static int copy_string(ir_t *ir, const char *data, size_t len,
                        reflow_value_string_t *result)
 {
-    pool_t *pool = ir_pool(ir);
-    char *copy   = NULL;
+    arena_t *arena = ir_arena(ir);
+    char *copy     = NULL;
 
-    if (pool == NULL || result == NULL || (data == NULL && len != 0)) {
+    if (arena == NULL || result == NULL || (data == NULL && len != 0)) {
         errno = EINVAL;
         return -1;
-    } else if (len == SIZE_MAX) {
-        errno = ENOMEM;
-        return -1;
     }
-
-    copy = (char *)pool_alloc(pool, len + 1);
+    copy = arena_copy_string(arena, data, len);
     if (copy == NULL) {
         return -1;
     }
-    if (len != 0) {
-        memcpy(copy, data, len);
-    }
-    copy[len] = '\0';
-    *result   = (reflow_value_string_t){
+    *result = (reflow_value_string_t){
         .data = copy,
         .len  = len,
     };
@@ -105,17 +96,15 @@ reflow_value_t *reflow_value_new_number(ir_t *ir, double value)
 reflow_value_t *reflow_value_new_string(ir_t *ir, const char *value,
                                         size_t value_len)
 {
-    pool_t *pool                 = ir_pool(ir);
+    arena_t *arena               = ir_arena(ir);
     reflow_value_string_t string = {0};
     reflow_value_t *result       = NULL;
 
-    if (pool == NULL || copy_string(ir, value, value_len, &string) != 0) {
+    if (arena == NULL || copy_string(ir, value, value_len, &string) != 0) {
         return NULL;
     }
     result = new_value(ir, REFLOW_VALUE_STRING);
     if (result == NULL) {
-        /* The read contract exposes pool-owned mutable copies as const. */
-        (void)pool_free(pool, (void *)(uintptr_t)string.data);
         return NULL;
     }
     result->as.string = string;
@@ -135,11 +124,11 @@ reflow_value_t *reflow_value_new_object(ir_t *ir)
 int reflow_value_array_append(ir_t *ir, reflow_value_t *array,
                               reflow_value_t *value)
 {
-    pool_t *pool              = ir_pool(ir);
+    arena_t *arena            = ir_arena(ir);
     reflow_value_list_t *list = NULL;
     reflow_value_item_t *item = NULL;
 
-    if (pool == NULL || array == NULL || array->type != REFLOW_VALUE_ARRAY ||
+    if (arena == NULL || array == NULL || array->type != REFLOW_VALUE_ARRAY ||
         value == NULL) {
         errno = EINVAL;
         return -1;
@@ -149,7 +138,7 @@ int reflow_value_array_append(ir_t *ir, reflow_value_t *array,
         errno = ENOMEM;
         return -1;
     }
-    item = (reflow_value_item_t *)pool_calloc(pool, 1, sizeof(*item));
+    item = (reflow_value_item_t *)arena_calloc(arena, 1, sizeof(*item));
     if (item == NULL) {
         return -1;
     }
@@ -168,13 +157,13 @@ int reflow_value_object_append(ir_t *ir, reflow_value_t *object,
                                const char *key, size_t key_len,
                                reflow_value_t *value)
 {
-    pool_t *pool                   = ir_pool(ir);
+    arena_t *arena                 = ir_arena(ir);
     reflow_value_object_t *members = NULL;
     reflow_value_string_t key_copy = {0};
     reflow_value_member_t *member  = NULL;
 
-    if (pool == NULL || object == NULL || object->type != REFLOW_VALUE_OBJECT ||
-        value == NULL) {
+    if (arena == NULL || object == NULL ||
+        object->type != REFLOW_VALUE_OBJECT || value == NULL) {
         errno = EINVAL;
         return -1;
     }
@@ -185,10 +174,8 @@ int reflow_value_object_append(ir_t *ir, reflow_value_t *object,
     } else if (copy_string(ir, key, key_len, &key_copy) != 0) {
         return -1;
     }
-    member = (reflow_value_member_t *)pool_calloc(pool, 1, sizeof(*member));
+    member = (reflow_value_member_t *)arena_calloc(arena, 1, sizeof(*member));
     if (member == NULL) {
-        /* The read contract exposes pool-owned mutable copies as const. */
-        (void)pool_free(pool, (void *)(uintptr_t)key_copy.data);
         return -1;
     }
     member->key   = key_copy;

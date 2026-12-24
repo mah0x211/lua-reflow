@@ -174,7 +174,13 @@ static int arena_new_protected(lua_State *L)
      * Lua 5.1 the protected body, created once here so that preparing a
      * protected call does not allocate.  It is registered last, so that a
      * failure before leaves nothing referenced from the registry. */
-    lua_createtable(L, 0, 0);
+    lua_createtable(L, 0, 1);
+    /* luaL_unref links the references it frees through t[0].  Without the slot
+     * the first release would allocate it, and could raise an error where the
+     * callers of arena_reset and arena_large_free do not expect one.  A value
+     * of 0 is an empty list. */
+    lua_pushinteger(L, 0);
+    lua_rawseti(L, -2, 0);
 #if LUA_VERSION_NUM < 502
     lua_pushcfunction(L, arena_block_protected);
     arena->fn_ref = luaL_ref(L, -2);
@@ -423,7 +429,10 @@ void *arena_alloc(arena_t *arena, size_t size, size_t alignment)
         return arena_large_alloc(arena, size);
     }
     cur = ((uintptr_t)arena->cur + alignment - 1) & ~(uintptr_t)(alignment - 1);
-    if (arena->cur == NULL || size > (size_t)((uintptr_t)arena->end - cur)) {
+    /* Aligning can pass the end of the chunk, when the rest of it is smaller
+     * than the alignment. */
+    if (arena->cur == NULL || cur > (uintptr_t)arena->end ||
+        size > (size_t)((uintptr_t)arena->end - cur)) {
         /* The rest of the current chunk is left unused. */
         arena_block_t *chunk = take_chunk(arena);
 
@@ -436,6 +445,40 @@ void *arena_alloc(arena_t *arena, size_t size, size_t alignment)
     }
     arena->cur = (char *)cur + size;
     return (void *)cur;
+}
+
+void *arena_calloc(arena_t *arena, size_t count, size_t size)
+{
+    void *mem = NULL;
+
+    if (size != 0 && count > SIZE_MAX / size) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    mem = arena_alloc(arena, count * size, 0);
+    if (mem != NULL) {
+        memset(mem, 0, count * size);
+    }
+    return mem;
+}
+
+char *arena_copy_string(arena_t *arena, const char *data, size_t len)
+{
+    char *copy = NULL;
+
+    if (len == SIZE_MAX) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    copy = (char *)arena_alloc(arena, len + 1, 1);
+    if (copy == NULL) {
+        return NULL;
+    }
+    if (len != 0) {
+        memcpy(copy, data, len);
+    }
+    copy[len] = '\0';
+    return copy;
 }
 
 void arena_reset(arena_t *arena)

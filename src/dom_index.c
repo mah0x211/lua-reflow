@@ -50,7 +50,10 @@ typedef struct {
     size_t branch_index;
 } frame_t;
 
+/* The entries of the index are cut from the arena of the IR. The arrays grow in
+ * the scratch pool and move to the arena once their sizes are final. */
 typedef struct {
+    arena_t *arena;
     pool_t *pool;
     ir_dom_index_t *index;
     frame_t *frames;
@@ -113,7 +116,7 @@ static int axis_grow(pool_t *pool, ir_index_axis_t *axis)
 }
 
 /* key must stay valid as long as the IR; it points into IR strings. */
-static int axis_add(pool_t *pool, ir_index_axis_t *axis, const char *key,
+static int axis_add(build_t *build, ir_index_axis_t *axis, const char *key,
                     size_t key_len, const ir_element_t *element)
 {
     size_t hash             = ir_index_hash(key, key_len);
@@ -122,10 +125,12 @@ static int axis_add(pool_t *pool, ir_index_axis_t *axis, const char *key,
     if (entry == NULL) {
         size_t slot = 0;
 
-        if (axis->count >= axis->slot_count && axis_grow(pool, axis) != 0) {
+        if (axis->count >= axis->slot_count &&
+            axis_grow(build->pool, axis) != 0) {
             return -1;
         }
-        entry = (ir_index_entry_t *)pool_calloc(pool, 1, sizeof(*entry));
+        entry =
+            (ir_index_entry_t *)arena_calloc(build->arena, 1, sizeof(*entry));
         if (entry == NULL) {
             return -1;
         }
@@ -142,7 +147,7 @@ static int axis_add(pool_t *pool, ir_index_axis_t *axis, const char *key,
         axis->tail = entry;
         axis->count++;
     }
-    return list_append(pool, &entry->elements, element);
+    return list_append(build->pool, &entry->elements, element);
 }
 
 static int is_named(const ir_string_t *name, const char *literal, size_t len)
@@ -171,8 +176,8 @@ static int add_classes(build_t *build, const ir_string_t *value,
         while (pos < len && reflow_js_space_len(s, len, pos) == 0) {
             pos++;
         }
-        if (axis_add(build->pool, &build->index->by_class, s + start,
-                     pos - start, element) != 0) {
+        if (axis_add(build, &build->index->by_class, s + start, pos - start,
+                     element) != 0) {
             return -1;
         }
     }
@@ -196,12 +201,12 @@ static int visit(build_t *build, ir_element_t *element,
         .branch_index = branch_index,
     };
     if (list_append(build->pool, &index->elements, element) != 0 ||
-        axis_add(build->pool, &index->by_tag, element->tag_name.data,
+        axis_add(build, &index->by_tag, element->tag_name.data,
                  element->tag_name.len, element) != 0) {
         return -1;
     }
     for (attr = element->attrs.head; attr != NULL; attr = attr->next) {
-        if (axis_add(build->pool, &index->by_attr_name, attr->name.data,
+        if (axis_add(build, &index->by_attr_name, attr->name.data,
                      attr->name.len, element) != 0) {
             return -1;
         }
@@ -209,7 +214,7 @@ static int visit(build_t *build, ir_element_t *element,
             continue;
         }
         if (is_named(&attr->name, "id", 2)) {
-            if (axis_add(build->pool, &index->by_id, attr->value.data,
+            if (axis_add(build, &index->by_id, attr->value.data,
                          attr->value.len, element) != 0) {
                 return -1;
             }
@@ -370,35 +375,96 @@ static void annotate_breaks(const ir_dom_index_t *index)
     }
 }
 
-int dom_index_build(ir_t *ir)
+static int keep_list(arena_t *arena, ir_element_list_t *list)
+{
+    size_t size              = list->count * sizeof(*list->items);
+    const ir_element_t **mem = NULL;
+
+    if (list->count == 0) {
+        return 0;
+    }
+    mem = (const ir_element_t **)arena_alloc(arena, size, 0);
+    if (mem == NULL) {
+        return -1;
+    }
+    memcpy((void *)mem, (const void *)list->items, size);
+    list->items    = mem;
+    list->capacity = list->count;
+    return 0;
+}
+
+static int keep_axis(arena_t *arena, ir_index_axis_t *axis)
+{
+    size_t size             = axis->slot_count * sizeof(*axis->slots);
+    ir_index_entry_t **mem  = NULL;
+    ir_index_entry_t *entry = NULL;
+
+    if (axis->slot_count == 0) {
+        return 0;
+    }
+    mem = (ir_index_entry_t **)arena_alloc(arena, size, 0);
+    if (mem == NULL) {
+        return -1;
+    }
+    memcpy((void *)mem, (const void *)axis->slots, size);
+    axis->slots = mem;
+    for (entry = axis->head; entry != NULL; entry = entry->next) {
+        if (keep_list(arena, &entry->elements) != 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/* Move the arrays of a complete index from the scratch pool to the arena. */
+static int keep_index(arena_t *arena, ir_dom_index_t *index)
+{
+    if (keep_axis(arena, &index->by_id) != 0 ||
+        keep_axis(arena, &index->by_class) != 0 ||
+        keep_axis(arena, &index->by_tag) != 0 ||
+        keep_axis(arena, &index->by_attr_name) != 0 ||
+        keep_list(arena, &index->elements) != 0 ||
+        keep_list(arena, &index->includes) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
+static int build_index(build_t *build, ir_t *ir)
+{
+    build->index =
+        (ir_dom_index_t *)arena_calloc(build->arena, 1, sizeof(*build->index));
+    if (build->index == NULL) {
+        return -1;
+    }
+    build->capacity = DOM_INDEX_INITIAL_FRAMES;
+    build->frames =
+        (frame_t *)pool_alloc(build->pool, build->capacity * sizeof(frame_t));
+    if (build->frames == NULL || walk(build, ir->root) != 0 ||
+        keep_index(build->arena, build->index) != 0) {
+        return -1;
+    }
+    annotate_breaks(build->index);
+    ir->index = build->index;
+    return 0;
+}
+
+int dom_index_build(ir_t *ir, pool_t *scratch)
 {
     build_t build = {0};
     int status    = -1;
     int errnum    = 0;
 
-    if (ir == NULL || ir->root == NULL || ir_pool(ir) == NULL) {
+    if (ir == NULL || ir->root == NULL || ir_arena(ir) == NULL ||
+        scratch == NULL) {
         errno = EINVAL;
         return -1;
     }
-    build.pool = ir_pool(ir);
-    build.index =
-        (ir_dom_index_t *)pool_calloc(build.pool, 1, sizeof(*build.index));
-    if (build.index == NULL) {
-        return -1;
-    }
-    build.capacity = DOM_INDEX_INITIAL_FRAMES;
-    build.frames =
-        (frame_t *)pool_alloc(build.pool, build.capacity * sizeof(frame_t));
-    if (build.frames == NULL) {
-        return -1;
-    }
-    status = walk(&build, ir->root);
-    errnum = errno;
-    (void)pool_free(build.pool, build.frames);
+    build.arena = ir_arena(ir);
+    build.pool  = scratch;
+    status      = build_index(&build, ir);
+    errnum      = errno;
+    pool_reset(scratch);
     errno = errnum;
-    if (status == 0) {
-        annotate_breaks(build.index);
-        ir->index = build.index;
-    }
     return status;
 }

@@ -24,14 +24,18 @@
 #define REFLOW_DOM_INDEX_H
 
 #include "ir.h"
+#include "pool.h"
 
 /**
  * Annotate every element of a complete IR with its structure and build the
- * DOM index into the IR's pool, as the JavaScript buildTemplateIndex does.
+ * DOM index into the IR, as the JavaScript buildTemplateIndex does.
  * The tree is walked with an explicit stack, without C recursion.
+ *
+ * scratch holds the arrays while they grow. It is emptied with pool_reset
+ * before returning, so it must hold nothing else.
  *
  * @return 0 on success, or -1 with errno set (ENOMEM).
  */
-int dom_index_build(ir_t *ir);
+int dom_index_build(ir_t *ir, pool_t *scratch);
 
 #endif /* REFLOW_DOM_INDEX_H */

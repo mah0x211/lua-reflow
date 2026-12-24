@@ -3,7 +3,10 @@ local testcase = require('testcase')
 local assert = require('assert')
 local errorlib = require('error')
 local reflow_error = require('reflow.error')
-local compile = require('reflow.compile')
+local compiler = require('reflow.compile')()
+local function compile(...)
+    return compiler:compile(...)
+end
 local interpret = require('reflow.interpret')
 local newstate = require('newstate')
 
@@ -521,7 +524,10 @@ function testcase.render_reports_out_of_memory_in_includes()
         local memlimit = require('memlimit')
         local errorlib = require('error')
         local errors = require('reflow.error')
-        local compile = require('reflow.compile')
+        local compiler = require('reflow.compile')()
+        local function compile(...)
+            return compiler:compile(...)
+        end
         local interpret = require('reflow.interpret')
         local renderer = interpret()
         local templates = {
