@@ -2212,14 +2212,15 @@ LUALIB_API int luaopen_reflow_interpret(lua_State *L)
     };
     reflow_error_require(L, "reflow.error");
     lua_pop(L, 1);
-    if (luaL_newmetatable(L, INTERPRET_METATABLE)) {
-        lua_pushcfunction(L, instance_gc_lua);
-        lua_setfield(L, -2, "__gc");
-        lua_pushliteral(L, INTERPRET_METATABLE);
-        lua_setfield(L, -2, "__metatable");
-        luaL_newlib(L, methods);
-        lua_setfield(L, -2, "__index");
-    }
+    /* Set every field also when the metatable exists: a load that ran out of
+     * memory may have left it without some of them. */
+    luaL_newmetatable(L, INTERPRET_METATABLE);
+    lua_pushcfunction(L, instance_gc_lua);
+    lua_setfield(L, -2, "__gc");
+    lua_pushliteral(L, INTERPRET_METATABLE);
+    lua_setfield(L, -2, "__metatable");
+    luaL_newlib(L, methods);
+    lua_setfield(L, -2, "__index");
     lua_pop(L, 1);
     lua_pushcfunction(L, new_lua);
     return 1;

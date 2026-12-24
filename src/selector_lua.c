@@ -503,18 +503,19 @@ LUALIB_API int luaopen_reflow_selector(lua_State *L)
 
     reflow_error_require(L, "reflow.error");
     lua_pop(L, 1);
-    if (luaL_newmetatable(L, REFLOW_SELECTOR_MT)) {
-        lua_pushcfunction(L, selector_gc_lua);
-        lua_setfield(L, -2, "__gc");
-        lua_pushstring(L, REFLOW_SELECTOR_MT);
-        lua_setfield(L, -2, "__name");
-        lua_pushstring(L, REFLOW_SELECTOR_MT);
-        lua_setfield(L, -2, "__metatable");
-        lua_createtable(L, 0, 1);
-        lua_pushcfunction(L, to_table_lua);
-        lua_setfield(L, -2, "to_table");
-        lua_setfield(L, -2, "__index");
-    }
+    /* Set every field also when the metatable exists: a load that ran out of
+     * memory may have left it without some of them. */
+    luaL_newmetatable(L, REFLOW_SELECTOR_MT);
+    lua_pushcfunction(L, selector_gc_lua);
+    lua_setfield(L, -2, "__gc");
+    lua_pushstring(L, REFLOW_SELECTOR_MT);
+    lua_setfield(L, -2, "__name");
+    lua_pushstring(L, REFLOW_SELECTOR_MT);
+    lua_setfield(L, -2, "__metatable");
+    lua_createtable(L, 0, 1);
+    lua_pushcfunction(L, to_table_lua);
+    lua_setfield(L, -2, "to_table");
+    lua_setfield(L, -2, "__index");
     lua_pop(L, 1);
     luaL_newlib(L, funcs);
     return 1;
