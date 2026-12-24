@@ -688,6 +688,49 @@ static int compile_lua(lua_State *L)
     return 1;
 }
 
+static size_t retained_by(const pool_t *pool)
+{
+    return pool == NULL ? 0 : pool_retained(pool);
+}
+
+/* compiler:retained(): the memory the pools of the compiler hold. */
+static int retained_lua(lua_State *L)
+{
+    compiler_t *compiler =
+        (compiler_t *)luaL_checkudata(L, 1, COMPILE_METATABLE);
+
+    lua_pushinteger(L, (lua_Integer)(retained_by(compiler->scratch) +
+                                     retained_by(compiler->lexbor)));
+    return 1;
+}
+
+/* compiler:compact(size): drop the chunks the pools do not use while the
+ * memory they hold exceeds size.  The pools are left as is while they serve a
+ * compilation, which a finalizer could interrupt.  Returns the memory held
+ * afterwards. */
+static int compact_lua(lua_State *L)
+{
+    compiler_t *compiler =
+        (compiler_t *)luaL_checkudata(L, 1, COMPILE_METATABLE);
+    lua_Integer limit = luaL_checkinteger(L, 2);
+    size_t size       = 0;
+    size_t scratch    = retained_by(compiler->scratch);
+    size_t lexbor     = retained_by(compiler->lexbor);
+
+    if (limit < 0) {
+        return luaL_argerror(L, 2, "size must be non-negative");
+    }
+    size = (size_t)limit;
+    if (compiler->lexbor != NULL && !reflow_html_is_parsing(compiler->lexbor)) {
+        lexbor =
+            pool_compact(compiler->lexbor, size > scratch ? size - scratch : 0);
+        scratch =
+            pool_compact(compiler->scratch, size > lexbor ? size - lexbor : 0);
+    }
+    lua_pushinteger(L, (lua_Integer)(scratch + lexbor));
+    return 1;
+}
+
 static int compiler_gc_lua(lua_State *L)
 {
     compiler_t *compiler = (compiler_t *)lua_touserdata(L, 1);
@@ -719,8 +762,10 @@ static int new_lua(lua_State *L)
 LUALIB_API int luaopen_reflow_compile(lua_State *L)
 {
     struct luaL_Reg methods[] = {
-        {"compile", compile_lua},
-        {NULL,      NULL       },
+        {"compile",  compile_lua },
+        {"compact",  compact_lua },
+        {"retained", retained_lua},
+        {NULL,       NULL        },
     };
     reflow_error_require(L, "reflow.error");
     lua_pop(L, 1);

@@ -408,24 +408,76 @@ function testcase.memory_and_compact_report_the_memory_of_renders()
             string.rep('<p>abcdefgh</p>', 4096),
         },
     })
-    assert.equal(engine:memory(), {
-        render = 0,
-    })
+    assert.equal(engine:memory().render, 0)
     local html = assert(engine:render('page'))
-    local held = engine:memory().render
-    assert.greater(held, 0)
+    local before = engine:memory()
+    assert.greater(before.render, 0)
     -- a target not named is left as is
     assert.equal(engine:compact({}), {
-        render = held,
+        compile = before.compile,
+        render = before.render,
     })
     assert.equal(engine:compact({
         render = 0,
     }), {
+        compile = before.compile,
         render = 0,
     })
     -- the memory is taken again by the next render
     assert.equal(engine:render('page'), html)
-    assert.equal(engine:memory().render, held)
+    assert.equal(engine:memory(), before)
+end
+
+function testcase.memory_and_compact_report_the_memory_of_compiles()
+    local engine = new_engine()
+    assert.equal(engine:memory(), {
+        compile = 0,
+        render = 0,
+        templates = 0,
+    })
+    local html = string.rep('<p x-text="$.a">x</p>', 512)
+    assert(engine:compile('first', html))
+    assert(engine:render('first', {
+        a = 'y',
+    }))
+    local before = engine:memory()
+    assert.greater(before.compile, 0)
+    -- the size held already is within the limit
+    assert.equal(engine:compact({
+        compile = before.compile,
+    }).compile, before.compile)
+    assert.equal(engine:compact({
+        compile = 0,
+    }), {
+        compile = 0,
+        render = before.render,
+    })
+    assert.equal(engine:memory().templates, before.templates)
+    -- the memory is taken again by the next compile
+    assert(engine:compile('second', html))
+    assert.equal(engine:memory().compile, before.compile)
+    -- both targets at once
+    assert.equal(engine:compact({
+        compile = 0,
+        render = 0,
+    }), {
+        compile = 0,
+        render = 0,
+    })
+end
+
+function testcase.memory_reports_the_memory_of_registered_templates()
+    local engine = new_engine()
+    local html = string.rep('<p x-text="$.a">x</p>', 512)
+    assert(engine:compile('first', html))
+    local one = engine:memory().templates
+    assert.greater(one, 0)
+    assert(engine:compile('second', html))
+    assert.equal(engine:memory().templates, one * 2)
+    engine:clear('first')
+    assert.equal(engine:memory().templates, one)
+    engine:clear()
+    assert.equal(engine:memory().templates, 0)
 end
 
 function testcase.compact_in_a_render_leaves_its_memory_in_use()
@@ -451,7 +503,10 @@ function testcase.compact_rejects_invalid_sizes()
     for _, sizes in ipairs({
         5,
         {
-            compile = 0,
+            templates = 0,
+        },
+        {
+            compile = -1,
         },
         {
             render = -1,

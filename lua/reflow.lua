@@ -39,6 +39,11 @@ local selector_cache = require('reflow.selector_cache')
 local DEFAULT_PREFIX = 'x-'
 local DEFAULT_MAX_INCLUDE_DEPTH = 50
 local INLINE_NAME = '<inline>'
+--- the field of the engine that holds the instance of each target of compact
+local COMPACT_TARGETS = {
+    compile = '_compiler',
+    render = '_interpreter',
+}
 
 --- @param v any
 --- @return boolean
@@ -146,9 +151,9 @@ function Engine:render(name, data, sel)
 end
 
 --- drop the memory the engine keeps for reuse, for each target named in
---- sizes, while it exceeds the size given; render is the memory of the
---- renders.  A target not named is left as is.  The memory returns when the
---- collector runs.
+--- sizes, while it exceeds the size given; compile is the work memory of the
+--- compilations, and render is the memory of the renders.  A target not named
+--- is left as is.  The memory returns when the collector runs.
 --- @param sizes table<string, integer>
 --- @return table<string, integer>? memory the memory held afterwards
 --- @return any err
@@ -157,7 +162,7 @@ function Engine:compact(sizes)
         return nil, errors.new('reflow.engine.compact', 'sizes must be a table')
     end
     for target, size in pairs(sizes) do
-        if target ~= 'render' then
+        if not COMPACT_TARGETS[target] then
             return nil, errors.new('reflow.engine.compact', format(
                                        'unknown memory target "%s"',
                                        tostring(target)))
@@ -167,17 +172,28 @@ function Engine:compact(sizes)
                                        target))
         end
     end
-    if sizes.render then
-        self._interpreter:compact(sizes.render)
+    for target, size in pairs(sizes) do
+        self[COMPACT_TARGETS[target]]:compact(size)
     end
-    return self:memory()
+    return {
+        compile = self._compiler:retained(),
+        render = self._interpreter:retained(),
+    }
 end
 
---- the memory the engine keeps for reuse, by target.
+--- the memory the engine holds: compile and render are kept for reuse and can
+--- be dropped with compact, and templates is held by the registered templates,
+--- not counting their HTML strings.
 --- @return table<string, integer>
 function Engine:memory()
+    local templates = 0
+    for _, ir in pairs(self._templates) do
+        templates = templates + ir:retained()
+    end
     return {
+        compile = self._compiler:retained(),
         render = self._interpreter:retained(),
+        templates = templates,
     }
 end
 

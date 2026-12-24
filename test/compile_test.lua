@@ -422,6 +422,93 @@ function testcase.compile_from_a_finalizer_is_refused_while_compiling()
     assert.is_true(intact)
 end
 
+function testcase.compact_drops_the_memory_until_the_limit()
+    local instance = require('reflow.compile')()
+    assert.equal(instance:retained(), 0)
+    assert.equal(instance:compact(0), 0)
+    -- enough open elements to take several chunks
+    local html = string.rep('<p>', 4000) .. '<b x-text="$.a">x</b>'
+    assert(instance:compile('page', html, 'x-', {}))
+    local held = instance:retained()
+    assert.greater(held, 0)
+
+    assert.equal(instance:compact(held), held)
+    local rest = instance:compact(held - 1)
+    assert.less(rest, held)
+    assert.greater(rest, 0)
+    assert.equal(instance:retained(), rest)
+    assert.equal(instance:compact(0), 0)
+
+    assert(instance:compile('page', html, 'x-', {}))
+    assert.equal(instance:retained(), held)
+
+    local ok, err = pcall(instance.compact, instance, -1)
+    assert.is_false(ok)
+    assert.match(err, 'size must be non-negative')
+end
+
+function testcase.compact_from_a_finalizer_changes_nothing_while_compiling()
+    local ok, unchanged, changed, intact = run([[
+        local instance = require('reflow.compile')()
+        local html = string.rep('<p x-text="$.a">x</p>', 100)
+        -- Leave chunks that the compiles below do not use, which compact
+        -- would drop.
+        assert(instance:compile('page', string.rep('<p>', 4000), 'x-', {}))
+        local unchanged, changed, running = 0, 0, false
+        local garbage
+
+        -- Every finalizer leaves garbage for the next collection, so that
+        -- finalizers keep running until the compile ends.
+        local function finalize()
+            if not running or unchanged + changed > 0 then
+                return
+            end
+            garbage()
+            -- only a compile in progress refuses another one
+            if instance:compile('inner', '', 'x-', {}) then
+                return
+            end
+            local held = instance:retained()
+            if instance:compact(0) == held then
+                unchanged = unchanged + 1
+            else
+                changed = changed + 1
+            end
+        end
+        function garbage()
+            if newproxy then
+                getmetatable(newproxy(true)).__gc = finalize
+            else
+                setmetatable({}, {__gc = finalize})
+            end
+        end
+
+        collectgarbage('setpause', 0)
+        collectgarbage('setstepmul', 10000)
+        local intact = true
+        for _ = 1, 100 do
+            collectgarbage('stop')
+            for _ = 1, 50 do
+                garbage()
+            end
+            running = true
+            collectgarbage('restart')
+            local ir = instance:compile('page', html, 'x-', {})
+            running = false
+            intact = intact and ir ~= nil and
+                         #ir:to_table().root.children == 100
+            if unchanged + changed > 0 then
+                break
+            end
+        end
+        return unchanged, changed, intact
+    ]])
+    assert.is_true(ok, unchanged)
+    assert.greater(unchanged, 0)
+    assert.equal(changed, 0)
+    assert.is_true(intact)
+end
+
 function testcase.compiler_is_usable_after_running_out_of_memory_anywhere()
     local source = [[
         local renew = ...
