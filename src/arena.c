@@ -447,6 +447,40 @@ void *arena_alloc(arena_t *arena, size_t size, size_t alignment)
     return (void *)cur;
 }
 
+void *arena_calloc(arena_t *arena, size_t count, size_t size)
+{
+    void *mem = NULL;
+
+    if (size != 0 && count > SIZE_MAX / size) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    mem = arena_alloc(arena, count * size, 0);
+    if (mem != NULL) {
+        memset(mem, 0, count * size);
+    }
+    return mem;
+}
+
+char *arena_copy_string(arena_t *arena, const char *data, size_t len)
+{
+    char *copy = NULL;
+
+    if (len == SIZE_MAX) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    copy = (char *)arena_alloc(arena, len + 1, 1);
+    if (copy == NULL) {
+        return NULL;
+    }
+    if (len != 0) {
+        memcpy(copy, data, len);
+    }
+    copy[len] = '\0';
+    return copy;
+}
+
 void arena_reset(arena_t *arena)
 {
     while (arena->cutting != NULL) {

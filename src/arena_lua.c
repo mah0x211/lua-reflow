@@ -95,6 +95,26 @@ static int arena_alloc_lua(lua_State *L)
                         "reflow.arena.alloc");
 }
 
+static int arena_calloc_lua(lua_State *L)
+{
+    arena_t *arena = check_arena(L);
+    size_t count   = check_size(L, 2, "count must be non-negative");
+    size_t size    = check_size(L, 3, "size must be non-negative");
+
+    return push_pointer(L, arena_calloc(arena, count, size),
+                        "reflow.arena.calloc");
+}
+
+static int arena_copy_string_lua(lua_State *L)
+{
+    arena_t *arena   = check_arena(L);
+    size_t len       = 0;
+    const char *data = luaL_checklstring(L, 2, &len);
+
+    return push_pointer(L, arena_copy_string(arena, data, len),
+                        "reflow.arena.copy_string");
+}
+
 static int arena_large_alloc_lua(lua_State *L)
 {
     arena_t *arena = check_arena(L);
@@ -224,6 +244,8 @@ LUALIB_API int luaopen_reflow_arena(lua_State *L)
 {
     static const luaL_Reg methods[] = {
         {"alloc",         arena_alloc_lua        },
+        {"calloc",        arena_calloc_lua       },
+        {"copy_string",   arena_copy_string_lua  },
         {"large_alloc",   arena_large_alloc_lua  },
         {"large_free",    arena_large_free_lua   },
         {"chunk_size",    arena_chunk_size_lua   },

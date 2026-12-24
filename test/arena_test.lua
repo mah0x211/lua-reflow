@@ -82,6 +82,34 @@ function testcase.alloc_aligns_blocks()
     assert_errno(err, errno.EINVAL, 'reflow.arena.alloc')
 end
 
+function testcase.calloc_clears_a_reused_chunk()
+    local a = assert(arena.new(PAGE))
+    a:write(assert(a:alloc(64)), 0, string.rep('x', 64))
+    a:reset()
+    local mem = assert(a:calloc(4, 16))
+    assert.equal(a:read(mem, 0, 64), string.rep('\0', 64))
+    assert.is_true(a:is_aligned(mem, 8))
+end
+
+function testcase.calloc_reports_an_overflow_as_out_of_memory()
+    local a = assert(arena.new(PAGE))
+    local mem, err = a:calloc(2 ^ 52, 2 ^ 52)
+    assert.is_nil(mem)
+    assert_errno(err, errno.ENOMEM, 'reflow.arena.calloc')
+    assert.equal(a:retained(), 0)
+end
+
+function testcase.copy_string_packs_strings_with_a_nul()
+    local a = assert(arena.new(PAGE))
+    a:write(assert(a:alloc(64)), 0, string.rep('x', 64))
+    a:reset()
+    local first = assert(a:copy_string('a\0b'))
+    assert(a:copy_string(''))
+    assert(a:copy_string('cd'))
+    -- the strings follow each other without padding
+    assert.equal(a:read(first, 0, 8), 'a\0b\0\0cd\0')
+end
+
 function testcase.large_requests_get_blocks_of_their_own()
     local a = assert(arena.new(PAGE))
     local size = math.floor(a:chunk_size() / 4) + 1
