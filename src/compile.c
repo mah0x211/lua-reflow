@@ -559,10 +559,8 @@ static int compile_lua(lua_State *L)
     compiler_t *compiler =
         (compiler_t *)luaL_checkudata(L, 1, COMPILE_METATABLE);
     const char *name                 = NULL;
-    const char *html                 = NULL;
     const char *prefix               = NULL;
     size_t name_len                  = 0;
-    size_t html_len                  = 0;
     size_t prefix_len                = 0;
     ir_t *ir                         = NULL;
     ir_root_t *root                  = NULL;
@@ -615,7 +613,6 @@ static int compile_lua(lua_State *L)
             name_len, NULL, 0);
     }
 
-    html   = lua_tolstring(L, 2, &html_len);
     prefix = lua_tolstring(L, 3, &prefix_len);
     ir     = ir_new(L);
     if (ir == NULL) {
@@ -625,13 +622,7 @@ static int compile_lua(lua_State *L)
             name, name_len, NULL, 0);
     }
     owner_idx = lua_gettop(L);
-    if (ir_set_source(ir, name, name_len, html, html_len) != 0) {
-        return return_compile_error(
-            L, owner_idx,
-            errno == ENOMEM ? "out of memory while copying the compile input" :
-                              "failed to copy the compile input",
-            name, name_len, NULL, 0);
-    }
+    ir_set_source(L, owner_idx, ir, 1, 2);
     root = ir_new_root(ir);
     if (root == NULL) {
         return return_compile_error(

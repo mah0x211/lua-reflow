@@ -64,8 +64,12 @@ typedef struct ir_comment_internal_t {
 void ir_init_metatable(lua_State *L);
 ir_t *ir_new(lua_State *L);
 pool_t *ir_pool(ir_t *ir);
-int ir_set_source(ir_t *ir, const char *name, size_t name_len, const char *html,
-                  size_t html_len);
+/* Make the IR at owner_idx refer to the Lua strings at name_idx and html_idx.
+ * They are kept in its owner table instead of being copied: the collector does
+ * not move a string, so the addresses stay valid as long as the IR lives. The
+ * indexes must be absolute. */
+void ir_set_source(lua_State *L, int owner_idx, ir_t *ir, int name_idx,
+                   int html_idx);
 ir_node_t *ir_node_parent(ir_node_t *node);
 
 ir_root_t *ir_new_root(ir_t *ir);

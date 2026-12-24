@@ -37,8 +37,10 @@ typedef struct ir_new_ctx_t {
 } ir_new_ctx_t;
 
 enum {
-    IR_USERVALUE_POOL  = 1,
-    IR_USERVALUE_COUNT = IR_USERVALUE_POOL
+    IR_USERVALUE_POOL = 1,
+    IR_USERVALUE_NAME,
+    IR_USERVALUE_HTML,
+    IR_USERVALUE_COUNT = IR_USERVALUE_HTML
 };
 
 static int ir_gc_lua(lua_State *L)
@@ -239,24 +241,19 @@ ir_node_t *ir_node_parent(ir_node_t *node)
     return private->parent;
 }
 
-int ir_set_source(ir_t *ir, const char *name, size_t name_len, const char *html,
-                  size_t html_len)
+void ir_set_source(lua_State *L, int owner_idx, ir_t *ir, int name_idx,
+                   int html_idx)
 {
-    ir_string_t name_copy = {0};
-    ir_string_t html_copy = {0};
-
-    if (ir_pool(ir) == NULL || ir->name.data != NULL || ir->html.data != NULL) {
-        errno = EINVAL;
-        return -1;
-    } else if (copy_string(ir, name, name_len, &name_copy) != 0) {
-        return -1;
-    } else if (copy_string(ir, html, html_len, &html_copy) != 0) {
-        release_string(ir, &name_copy);
-        return -1;
-    }
-    ir->name = name_copy;
-    ir->html = html_copy;
-    return 0;
+    /* The array slots were reserved in ir_new, so storing the strings does
+     * not allocate. */
+    reflow_getuservalue(L, owner_idx);
+    lua_pushvalue(L, name_idx);
+    lua_rawseti(L, -2, IR_USERVALUE_NAME);
+    lua_pushvalue(L, html_idx);
+    lua_rawseti(L, -2, IR_USERVALUE_HTML);
+    lua_pop(L, 1);
+    ir->name.data = lua_tolstring(L, name_idx, &ir->name.len);
+    ir->html.data = lua_tolstring(L, html_idx, &ir->html.len);
 }
 
 ir_root_t *ir_new_root(ir_t *ir)
