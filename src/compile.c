@@ -675,8 +675,11 @@ static int compile_lua(lua_State *L)
             return return_existing_error(L, owner_idx);
         }
         lua_pop(L, 1);
-        return return_compile_error(L, owner_idx, "failed to parse HTML", name,
-                                    name_len, NULL, 0);
+        return return_compile_error(L, owner_idx,
+                                    status == LUA_ERRMEM ?
+                                        "out of memory while parsing HTML" :
+                                        "failed to parse HTML",
+                                    name, name_len, NULL, 0);
     }
     if (ctx.pending_element != NULL) {
         return return_compile_error(L, owner_idx,
