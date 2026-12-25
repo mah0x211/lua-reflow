@@ -1,6 +1,7 @@
 require('luacov')
 local testcase = require('testcase')
 local assert = require('assert')
+local newstate = require('newstate')
 local errorlib = require('error')
 local reflow_error = require('reflow.error')
 local selector = require('reflow.selector')
@@ -262,6 +263,73 @@ function testcase.failure_does_not_change_order()
         'a',
         'b',
     })
+end
+
+function testcase.memory_errors_do_not_break_the_order()
+    local ok, failures = assert(newstate.new()):dostring([[
+        local memlimit = require('memlimit')
+        local cache = assert(require('reflow.selector_cache').new(3))
+
+        local function check()
+            local prev, count = false, 0
+            local entry = cache.oldest
+            while entry do
+                assert(entry.prev == prev, 'broken link')
+                assert(cache.entries[entry.source] == entry, 'unknown entry')
+                prev, entry, count = entry, entry.next, count + 1
+            end
+            assert(cache.newest == prev, 'broken end')
+            assert(cache.count == count and count <= 3, 'wrong count')
+            for _ in pairs(cache.entries) do
+                count = count - 1
+            end
+            assert(count == 0, 'unlinked entry')
+        end
+
+        -- Resolves from a call depth, so that the stack of the coroutine has
+        -- to grow at different points.
+        local function resolve(source, depth)
+            if depth > 0 then
+                return (resolve(source, depth - 1))
+            end
+            return (assert(cache:resolve(source)))
+        end
+
+        local failures = 0
+        for depth = 0, 8 do
+            for source, names in pairs({
+                -- a hit of the oldest entry, a miss, and a miss that evicts
+                a = {'a', 'b', 'c'},
+                c = {'a', 'b'},
+                d = {'a', 'b', 'c'},
+            }) do
+                for extra = 0, 1024 * 1024, 16 do
+                    cache:clear()
+                    for _, name in ipairs(names) do
+                        assert(cache:resolve(name))
+                    end
+                    local co = coroutine.create(resolve)
+                    collectgarbage('collect')
+                    memlimit.maxsize(math.max(memlimit.used(),
+                                              memlimit.minsize()) + extra)
+                    local done = coroutine.resume(co, source, depth)
+                    memlimit.maxsize(0)
+                    check()
+                    if done then
+                        break
+                    end
+                    failures = failures + 1
+                    assert(cache:resolve(source))
+                    check()
+                end
+            end
+        end
+        return failures
+    ]])
+    if not ok then
+        error(failures)
+    end
+    assert.greater(failures, 0)
 end
 
 function testcase.evicted_and_cleared_selectors_are_collectable()

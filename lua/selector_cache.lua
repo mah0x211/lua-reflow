@@ -52,19 +52,9 @@ local function is_non_negative_integer(v)
     return type(v) == 'number' and v >= 0 and v ~= huge and floor(v) == v
 end
 
---- append an entry that is not linked yet at the newest end.
---- @param self reflow.selector_cache
---- @param entry table
-local function link_newest(self, entry)
-    local newest = self.newest
-    entry.prev = newest
-    if newest then
-        newest.next = entry
-    else
-        self.oldest = entry
-    end
-    self.newest = entry
-end
+-- A memory error must not leave the list half changed, so the functions below
+-- do nothing that may allocate once they have changed something. A function
+-- call may allocate, because the stack may have to grow.
 
 --- move a linked entry to the newest end.
 --- the entry is not the newest one, so it always has a next entry.
@@ -78,21 +68,40 @@ local function move_to_newest(self, entry)
         self.oldest = next
     end
     next.prev = prev
+
+    local newest = self.newest
+    newest.next = entry
+    entry.prev = newest
     entry.next = false
-    link_newest(self, entry)
+    self.newest = entry
 end
 
---- remove the oldest entry.
---- this is called only when the count exceeds a positive limit, so at least
---- two entries are linked and the oldest one always has a next entry.
+--- add a new entry at the newest end, and remove the oldest one when the
+--- cache is full.
 --- @param self reflow.selector_cache
-local function evict_oldest(self)
+--- @param entry table
+local function add_newest(self, entry)
+    local entries, newest = self.entries, self.newest
+    -- only this assignment may allocate
+    entries[entry.source] = entry
+    entry.prev = newest
+    if newest then
+        newest.next = entry
+    else
+        self.oldest = entry
+    end
+    self.newest = entry
+
+    if self.count < self.max then
+        self.count = self.count + 1
+        return
+    end
+    -- the limit is positive, so the oldest entry is not the new one
     local oldest = self.oldest
     local next = oldest.next
     next.prev = false
     self.oldest = next
-    self.entries[oldest.source] = nil
-    self.count = self.count - 1
+    entries[oldest.source] = nil
 end
 
 --- return the compiled selector for input.
@@ -122,20 +131,12 @@ function SelectorCache:resolve(input)
         return nil, err
     end
 
-    entry = {
+    add_newest(self, {
         source = input,
         selector = sel,
         prev = false,
         next = false,
-    }
-    -- registering the entry is the only step that may allocate; it happens
-    -- before linking so that a memory error leaves the list unchanged.
-    self.entries[input] = entry
-    link_newest(self, entry)
-    self.count = self.count + 1
-    if self.count > self.max then
-        evict_oldest(self)
-    end
+    })
     return sel
 end
 
