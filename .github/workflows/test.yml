@@ -160,3 +160,50 @@ jobs:
         RUNTIME=$(clang -print-file-name="libclang_rt.asan-$(uname -m).so")
         TESTCASE="$(luarocks show --rock-dir testcase)/bin/testcase"
         LD_PRELOAD="$RUNTIME" lua "$TESTCASE" test/
+
+  c-coverage:
+    needs: luacheck
+    permissions:
+      id-token: write
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/mah0x211/lua-ci:latest
+    steps:
+    -
+      name: Switch Lua Version
+      run: |
+        lenv -g use 5.1.:latest
+        lua -v
+    -
+      name: Checkout
+      uses: actions/checkout@v2
+      with:
+        submodules: 'true'
+    -
+      name: Install Test Dependencies
+      run: |
+        luarocks test --prepare rockspecs/reflow-scm-1.rockspec
+    -
+      name: Install with Coverage
+      run: |
+        # Some sources are compiled once for each module that uses them. The
+        # fixed seed gives these objects the same stamp, without which gcov
+        # rejects their counts.
+        luarocks make CFLAGS="-O0 -g -fPIC --coverage -frandom-seed=reflow" LIBFLAG="-shared --coverage" rockspecs/reflow-scm-1.rockspec
+    -
+      name: Run Test
+      run: |
+        luarocks test rockspecs/reflow-scm-1.rockspec
+    -
+      name: Collect C Coverage
+      run: |
+        lcov --capture --directory src --include 'src/*' --exclude 'deps/*' --substitute "s#^$PWD/##" --output-file coverage.info
+        lcov --list coverage.info
+    -
+      name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v5
+      with:
+        use_oidc: true
+        disable_search: true
+        files: ./coverage.info
+        flags: c
