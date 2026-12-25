@@ -29,9 +29,10 @@
 #include "value_lua.h"
 
 #define EXPR_EVAL_INITIAL_FRAMES 16
-/* The most values one evaluation step pushes, plus one slot so that the
- * error message can still be pushed when the stack cannot grow. */
-#define EXPR_EVAL_STEP_SLOTS     5
+/* The most values one evaluation step pushes, which are those of a literal,
+ * plus one slot so that the error message can still be pushed when the stack
+ * cannot grow. */
+#define EXPR_EVAL_STEP_SLOTS     (VALUE_LUA_PUSH_SLOTS + 1)
 
 /* One expression node being evaluated. stage counts the operands already
  * evaluated; item and entry are the next array item or argument and the

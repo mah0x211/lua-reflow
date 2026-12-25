@@ -625,6 +625,14 @@ static int eval_expression(render_ctx_t *ctx, const ir_element_t *element,
     return 0;
 }
 
+/* Raise the error of an element whose loops leave no room on the stack. */
+static int raise_deep_loops(render_ctx_t *ctx, const ir_element_t *element)
+{
+    ctx->error_element = element;
+    lua_pushliteral(ctx->L, "loops are too deeply nested");
+    return expr_eval_error(&ctx->eval);
+}
+
 /* Raise the type error of a directive whose value is on top of the stack.
  * The site of the evaluation is restored for the meta. */
 static int raise_type_error(render_ctx_t *ctx, const ir_element_t *element,
@@ -702,6 +710,21 @@ static int write_text_content(render_ctx_t *ctx, const ir_element_t *element,
     }
     lua_pop(L, 1);
     return rc;
+}
+
+/* Push the x-data values of an element as one data frame. */
+static int push_data_frame(render_ctx_t *ctx, const ir_element_t *element)
+{
+    lua_State *L = ctx->L;
+
+    /* Only the loops around an element keep values on the stack. */
+    if (!lua_checkstack(L, VALUE_LUA_PUSH_SLOTS)) {
+        return raise_deep_loops(ctx, element);
+    } else if (value_lua_push(L, ctx->pool, element->directives->data_scopes) !=
+               0) {
+        return -1;
+    }
+    return scope_push(&ctx->scope, SCOPE_DATA);
 }
 
 /* Evaluate every x-with binding against the current scope, then push them
@@ -1310,8 +1333,7 @@ static int render_element_body(render_ctx_t *ctx, const ir_element_t *element)
         return finish_element(ctx, element);
     } else if (directives != NULL) {
         if (directives->data_scopes != NULL &&
-            (value_lua_push(ctx->L, ctx->pool, directives->data_scopes) != 0 ||
-             scope_push(&ctx->scope, SCOPE_DATA) != 0)) {
+            push_data_frame(ctx, element) != 0) {
             return -1;
         } else if (directives->with.count > 0) {
             if (push_with_frame(ctx, element) != 0) {
@@ -1401,11 +1423,11 @@ static int start_loop(render_ctx_t *ctx, const ir_element_t *element)
         .stack_base  = lua_gettop(L),
     };
 
-    /* The collection, the key, the loop variables, and a copy of them. */
-    if (!lua_checkstack(L, 4)) {
-        ctx->error_element = element;
-        lua_pushliteral(L, "loops are too deeply nested");
-        return expr_eval_error(&ctx->eval);
+    /* A loop keeps up to three values on the stack: the collection, the key,
+     * and the loop variables. Reserve also the room an evaluation starts with,
+     * so that running out of stack is reported as nested loops. */
+    if (!lua_checkstack(L, LUA_MINSTACK)) {
+        return raise_deep_loops(ctx, element);
     }
     if (directives->range != NULL) {
         frame.kind  = FRAME_FOR;

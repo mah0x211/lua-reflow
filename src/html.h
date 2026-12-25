@@ -69,8 +69,9 @@ typedef struct reflow_html_handler_t {
  * pool_reset before returning, so pool must hold nothing else.  Handlers must
  * not use pool.
  *
- * @return LUA_OK on success or a lua_pcall status on failure.  On failure the
- *         original Lua error value is left on the stack top.
+ * @return LUA_OK on success or a lua_pcall status on failure: LUA_ERRMEM when
+ *         memory runs out.  On failure the original Lua error value, or a
+ *         message, is left on the stack top.
  */
 int reflow_html_parse(lua_State *L, pool_t *pool, const char *html,
                       size_t html_len, const reflow_html_handler_t *handler);

@@ -62,6 +62,16 @@ typedef struct reflow_html_lexbor_ctx_t {
 
 static pool_t *active_pool;
 static int allocator_ready;
+/* Set when the pool ran out of memory while tokenizing. */
+static int allocation_failed;
+
+static void *checked_allocation(void *ptr)
+{
+    if (ptr == NULL) {
+        allocation_failed = 1;
+    }
+    return ptr;
+}
 
 static void *lexbor_pool_malloc(size_t size)
 {
@@ -69,7 +79,7 @@ static void *lexbor_pool_malloc(size_t size)
         errno = EINVAL;
         return NULL;
     }
-    return pool_alloc(active_pool, size);
+    return checked_allocation(pool_alloc(active_pool, size));
 }
 
 static void *lexbor_pool_realloc(void *ptr, size_t size)
@@ -78,7 +88,7 @@ static void *lexbor_pool_realloc(void *ptr, size_t size)
         errno = EINVAL;
         return NULL;
     }
-    return pool_realloc(active_pool, ptr, size);
+    return checked_allocation(pool_realloc(active_pool, ptr, size));
 }
 
 static void *lexbor_pool_calloc(size_t count, size_t size)
@@ -87,7 +97,7 @@ static void *lexbor_pool_calloc(size_t count, size_t size)
         errno = EINVAL;
         return NULL;
     }
-    return pool_calloc(active_pool, count, size);
+    return checked_allocation(pool_calloc(active_pool, count, size));
 }
 
 static void lexbor_pool_free(void *ptr)
@@ -120,8 +130,9 @@ static int tokenize_operation(lua_State *L)
     reflow_html_lexbor_ctx_t *ctx =
         (reflow_html_lexbor_ctx_t *)lua_touserdata(L, lua_upvalueindex(1));
 
-    active_pool    = ctx->pool;
-    ctx->tokenizer = lxb_html_tokenizer_create();
+    active_pool       = ctx->pool;
+    allocation_failed = 0;
+    ctx->tokenizer    = lxb_html_tokenizer_create();
     if (ctx->tokenizer == NULL) {
         ctx->status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
         return 0;
@@ -155,6 +166,10 @@ static void cleanup_operation(lua_State *L, void *data)
     reflow_html_lexbor_ctx_t *ctx = (reflow_html_lexbor_ctx_t *)data;
 
     (void)L;
+    /* Lexbor reports some failed allocations with a generic status. */
+    if (ctx->status != LXB_STATUS_OK && allocation_failed) {
+        ctx->status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+    }
     if (ctx->tokenizer != NULL) {
         ctx->tokenizer = lxb_html_tokenizer_destroy(ctx->tokenizer);
     }
@@ -534,6 +549,9 @@ int reflow_html_parse(lua_State *L, pool_t *pool, const char *html,
                                          html_token_done, &ctx, &lexbor_status);
     if (status != LUA_OK) {
         return status;
+    } else if (lexbor_status == LXB_STATUS_ERROR_MEMORY_ALLOCATION) {
+        lua_pushliteral(L, "out of memory while parsing HTML");
+        return LUA_ERRMEM;
     } else if (lexbor_status != LXB_STATUS_OK) {
         lua_pushfstring(L, "HTML tokenization failed with status %d",
                         (int)lexbor_status);

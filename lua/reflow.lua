@@ -57,7 +57,8 @@ end
 --- @field _helper_names table<string, boolean>
 --- @field _loader function?
 --- @field _max_include_depth integer
---- @field _templates table<string, userdata> registered compiled templates
+--- @field _templates table<string, userdata|false> registered compiled
+---   templates; false stands for no template
 --- @field _order string[] registered names in registration order
 --- @field _selector_cache reflow.selector_cache
 --- @field _compiler userdata the compiler instance, which reuses the work
@@ -89,8 +90,14 @@ function Engine:compile(name, html)
     if not ir then
         return nil, err
     end
-    self._templates[name] = ir
-    self._order[#self._order + 1] = name
+
+    -- Adding a key may run out of memory. The template is registered by the
+    -- last assignment, which does not add one, so that a memory error leaves
+    -- it unregistered: false stands for no template.
+    local templates, order = self._templates, self._order
+    templates[name] = false
+    order[#order + 1] = name
+    templates[name] = ir
     return true
 end
 
@@ -188,7 +195,9 @@ end
 function Engine:memory()
     local templates = 0
     for _, ir in pairs(self._templates) do
-        templates = templates + ir:retained()
+        if ir then
+            templates = templates + ir:retained()
+        end
     end
     return {
         compile = self._compiler:retained(),
@@ -203,8 +212,10 @@ end
 function Engine:clear(name)
     local order = self._order
     if name == nil then
-        self._templates = {}
-        self._order = {}
+        -- create both before the change: a memory error must not clear one only
+        local templates, names = {}, {}
+        self._templates = templates
+        self._order = names
         return order
     end
 

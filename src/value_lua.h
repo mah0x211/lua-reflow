@@ -68,11 +68,15 @@ static inline int value_lua_is_nullish(lua_State *L, int idx)
     return lua_isnil(L, idx) || value_lua_is_null(L, idx);
 }
 
+/* The most values value_lua_push has on the stack at once. */
+#define VALUE_LUA_PUSH_SLOTS 6
+
 /**
  * Push the Lua value of a static value: arrays become sequences from index
  * 1, objects become tables with string keys, null becomes the null sentinel,
  * and undefined becomes nil. Nested values are converted without C
  * recursion; the work area is taken from pool and released before return.
+ * The caller reserves VALUE_LUA_PUSH_SLOTS slots of the stack.
  *
  * @return 0 with the value pushed, or -1 with nothing pushed when the pool
  *         runs out of memory. Lua memory errors are raised.
