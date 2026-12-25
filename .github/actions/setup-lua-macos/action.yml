@@ -1,0 +1,42 @@
+name: Set up Lua on macOS
+description: Build Lua or LuaJIT and LuaRocks from source with lenv on macOS (arm64).
+inputs:
+  lua-version:
+    description: Version specifier of lenv, such as 5.4.:latest or lj-v2.1:latest.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install Lua
+      shell: bash
+      env:
+        LUA_VERSION: ${{ inputs.lua-version }}
+        LENV_URL: https://github.com/mah0x211/lenv/releases/download/v0.10.0/lenv_Darwin_arm64.tar.gz
+        LENV_SHA256: e37118f3f436dbc66f97b88a4377033e01f39147b3bd979997d892914d2a551a
+      run: |
+        set -eu
+        mkdir -p "$RUNNER_TEMP/lenv"
+        cd "$RUNNER_TEMP/lenv"
+        curl -fsSL --retry 3 -o lenv.tar.gz "$LENV_URL"
+        echo "$LENV_SHA256  lenv.tar.gz" | shasum -a 256 -c -
+        tar -xzf lenv.tar.gz lenv
+        case "$LUA_VERSION" in
+          lj-*) target='' ;;
+          *) target=macosx ;;
+        esac
+        ./lenv -p setup
+        # The list of LuaJIT comes from the GitHub API, whose rate limit the
+        # runners share. The other versions can be installed without it.
+        ./lenv -p fetch >/dev/null || echo 'Some version lists were not fetched'
+        ./lenv -p install "$LUA_VERSION" $target
+        current="$PWD/.lenv/current"
+        echo "$current/bin" >> "$GITHUB_PATH"
+        echo "$current/lua_modules/bin" >> "$GITHUB_PATH"
+        echo "LUA_PATH=$current/lua_modules/lualib/?.lua;$current/lua_modules/lualib/?/init.lua;;" >> "$GITHUB_ENV"
+        echo "LUA_CPATH=$current/lua_modules/luaclib/?.so;;" >> "$GITHUB_ENV"
+
+    - name: Check Lua
+      shell: bash
+      run: |
+        lua -v
+        luarocks --version
