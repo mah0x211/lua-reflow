@@ -19,7 +19,7 @@ jobs:
         submodules: 'true'
     -
       name: Install Tools
-      run: luarocks install luacheck
+      run: sh .github/scripts/retry.sh luarocks install luacheck
     -
       name: Run luacheck
       run: |
@@ -41,7 +41,7 @@ jobs:
     -
       name: Install Dependencies
       run: |
-        luarocks make --only-deps rockspecs/reflow-scm-1.rockspec
+        sh .github/scripts/retry.sh luarocks make --only-deps rockspecs/reflow-scm-1.rockspec
     -
       name: Check C Formatting
       run: |
@@ -92,7 +92,7 @@ jobs:
     -
       name: Install Test Dependencies
       run: |
-        luarocks test --prepare rockspecs/reflow-scm-1.rockspec
+        sh .github/scripts/retry.sh luarocks test --prepare rockspecs/reflow-scm-1.rockspec
     -
       name: Install
       run: |
@@ -141,7 +141,7 @@ jobs:
     -
       name: Install Test Dependencies
       run: |
-        luarocks test --prepare rockspecs/reflow-scm-1.rockspec
+        sh .github/scripts/retry.sh luarocks test --prepare rockspecs/reflow-scm-1.rockspec
     -
       name: Install with Sanitizers
       run: |
@@ -182,7 +182,7 @@ jobs:
     -
       name: Install Test Dependencies
       run: |
-        luarocks test --prepare rockspecs/reflow-scm-1.rockspec
+        sh .github/scripts/retry.sh luarocks test --prepare rockspecs/reflow-scm-1.rockspec
     -
       name: Install with Coverage
       run: |
